@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import CryptoKit
 
 class TraktService: ObservableObject {
     static let shared = TraktService()
@@ -11,7 +12,7 @@ class TraktService: ObservableObject {
     @Published var watchedEpisodeIDs = Set<String>()
     @Published var watchedEpisodeCounts = [Int: Int]()
 
-    private var accessToken: String? {
+    private(set) var accessToken: String? {
         didSet {
             DispatchQueue.main.async {
                 self.isAuthenticated = self.accessToken != nil
@@ -31,16 +32,33 @@ class TraktService: ObservableObject {
         checkAndRefreshToken()
     }
 
-    var authorizationURL: URL {
-        let baseURL = "https://trakt.tv/oauth/authorize"
-        var components = URLComponents(string: baseURL)!
+    // PKCE (Trakt issues no client secret for this app). One verifier per sign-in attempt.
+    private var pkceVerifier: String?
+    private func newVerifier() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+    private func challenge(for verifier: String) -> String {
+        Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    /// Starts a sign-in: a fresh verifier, and the authorize URL carrying its challenge.
+    func makeAuthorizationURL() -> URL {
+        let verifier = newVerifier()
+        pkceVerifier = verifier
+        UserDefaults.standard.set(verifier, forKey: "trakt.pkceVerifier")
+        var components = URLComponents(string: "https://trakt.tv/oauth/authorize")!
         components.queryItems = [
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: Secrets.traktClientID),
-            URLQueryItem(name: "redirect_uri", value: Secrets.traktCallbackURL)
+            URLQueryItem(name: "redirect_uri", value: Secrets.traktCallbackURL),
+            URLQueryItem(name: "code_challenge", value: challenge(for: verifier)),
+            URLQueryItem(name: "code_challenge_method", value: "S256")
         ]
         return components.url!
     }
+    var authorizationURL: URL { makeAuthorizationURL() }
 
     func handle(url: URL) {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: true),
@@ -56,10 +74,12 @@ class TraktService: ObservableObject {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("2", forHTTPHeaderField: "trakt-api-version")
+        request.setValue(Secrets.traktClientID, forHTTPHeaderField: "trakt-api-key")
         let body: [String: Any] = [
             "code": code,
             "client_id": Secrets.traktClientID,
-            "client_secret": Secrets.traktClientSecret,
+            "code_verifier": pkceVerifier ?? UserDefaults.standard.string(forKey: "trakt.pkceVerifier") ?? "",
             "redirect_uri": Secrets.traktCallbackURL,
             "grant_type": "authorization_code"
         ]
@@ -81,6 +101,7 @@ class TraktService: ObservableObject {
                 return
             }
             self.saveTokens(accessToken: accessToken, refreshToken: refreshToken)
+            DispatchQueue.main.async { self.pkceVerifier = nil; UserDefaults.standard.removeObject(forKey: "trakt.pkceVerifier") }
         }.resume()
     }
     
@@ -97,10 +118,11 @@ class TraktService: ObservableObject {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("2", forHTTPHeaderField: "trakt-api-version")
+        request.setValue(Secrets.traktClientID, forHTTPHeaderField: "trakt-api-key")
         let body: [String: Any] = [
             "refresh_token": currentRefreshToken,
             "client_id": Secrets.traktClientID,
-            "client_secret": Secrets.traktClientSecret,
             "redirect_uri": Secrets.traktCallbackURL,
             "grant_type": "refresh_token"
         ]

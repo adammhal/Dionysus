@@ -2,6 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.dionysus.auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>dionysus</string>
+			</array>
+		</dict>
+	</array>
 	<key>UIAppFonts</key>
 	<array>
 		<string>eurostile-regular.ttf</string>
@@ -11,18 +22,7 @@
 		<key>UIColorName</key>
 		<string>launch-screen-background</string>
 		<key>UIImageName</key>
-		<string>logo3</string>
+		<string>launch-grape</string>
 	</dict>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>dionysus</string>
-			</array>
-			<key>CFBundleURLName</key>
-			<string>com.dionysus.auth</string>
-		</dict>
-	</array>
 </dict>
 </plist>

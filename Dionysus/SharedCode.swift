@@ -248,11 +248,16 @@ struct Episode: Codable, Identifiable, Hashable {
     let name: String
     let episodeNumber: Int
     let seasonNumber: Int
+    var overview: String? = nil
+    var stillPath: String? = nil
+    var runtime: Int? = nil
 
      enum CodingKeys: String, CodingKey {
         case id, name
         case episodeNumber = "episode_number"
         case seasonNumber = "season_number"
+        case overview, runtime
+        case stillPath = "still_path"
     }
 }
 
@@ -272,6 +277,10 @@ struct RealDebridTorrent: Codable, Identifiable {
     let hash: String
     let bytes: Int
     let status: String
+    var progress: Double? = nil
+    var speed: Int? = nil
+    var seeders: Int? = nil
+    var added: String? = nil
 }
 
 extension RealDebridTorrent {
