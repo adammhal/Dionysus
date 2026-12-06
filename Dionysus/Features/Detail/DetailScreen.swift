@@ -18,7 +18,7 @@ struct DetailScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var size
-    private var artHeight: CGFloat { size == .regular ? 720 : 640 }
+    private var artHeight: CGFloat { size == .regular ? 820 : 640 }
 
     private var watched: Bool {
         if case .movie(let m) = item { return trakt.watchedMovieIDs.contains(m.id) }
@@ -34,53 +34,34 @@ struct DetailScreen: View {
                     .offset(y: offset < 0 ? offset * 0.5 : 0)
                     // ui-taste: art-scrim (Infuse detail)
                     LinearGradient(stops: [.init(color: Theme.page.opacity(0.4), location: 0), .init(color: .clear, location: 0.2), .init(color: .clear, location: 0.42), .init(color: Theme.page, location: 1)], startPoint: .top, endPoint: .bottom)
-                    LogoImage(item: item, maxWidth: size == .regular ? 400 : 260, maxHeight: size == .regular ? 140 : 100, alignment: .leading)
-                        .padding(.horizontal, size == .regular ? 48 : 20).padding(.bottom, 150)
+                    if size == .regular {
+                        // Infuse on iPad: the info sits on the art. Logo and actions on the left, the story and facts on the right.
+                        HStack(alignment: .bottom, spacing: 40) {
+                            VStack(alignment: .leading, spacing: 18) {
+                                LogoImage(item: item, maxWidth: 380, maxHeight: 130, alignment: .leading)
+                                actions
+                            }
+                            .frame(width: 440, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 14) { overview; facts }
+                                .frame(maxWidth: 520, alignment: .leading)
+                        }
+                        .padding(.horizontal, 48).padding(.bottom, 40)
+                    } else {
+                        LogoImage(item: item, maxWidth: 260, maxHeight: 100, alignment: .leading)
+                            .padding(.horizontal, 20).padding(.bottom, 150)
+                    }
                 }
                 .frame(height: artHeight)
                 VStack(alignment: .leading, spacing: 18) {
-                    facts
-                    HStack(spacing: 10) {
-                        SourcesLauncher(item: item)
-                        if trakt.isAuthenticated {
-                            Button { Task { await discover.toggleWatchlist(item) } } label: {
-                                Image(systemName: discover.inWatchlist(item) ? "bookmark.fill" : "bookmark")
-                                    .contentTransition(.symbolEffect(.replace))
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(discover.inWatchlist(item) ? Theme.wine : Theme.ink)
-                                    .frame(width: 50, height: 50).glassEffect(.regular.interactive(), in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .sensoryFeedback(.success, trigger: discover.inWatchlist(item))
-                            if !item.isShow {
-                                Button { Task { await discover.toggleWatched(item) } } label: {
-                                    Image(systemName: watched ? "checkmark.circle.fill" : "eye")
-                                        .contentTransition(.symbolEffect(.replace))
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(watched ? Theme.ivy : Theme.ink)
-                                        .frame(width: 50, height: 50).glassEffect(.regular.interactive(), in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .sensoryFeedback(.success, trigger: watched)
-                            }
-                        }
-                        if let trailer { Button { openURL(trailer) } label: { GlassCircle(systemName: "play.fill") }.buttonStyle(.plain) }
-                        Button { state.whereToWatch = .init(providers: providers, from: tvFrame) } label: { GlassCircle(systemName: "tv.fill") }.buttonStyle(.plain)
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tvFrame = $0 }
-                            .opacity(state.whereToWatch?.from == tvFrame ? 0 : 1)
-                    }
-                    if !item.underlyingMedia.overview.isEmpty {
-                        Text(item.underlyingMedia.overview).font(.system(size: 15)).lineSpacing(3).foregroundStyle(Theme.ink2)
-                            .lineLimit(overviewOpen ? nil : 3)
-                            .onTapGesture { withAnimation(Theme.enter) { overviewOpen.toggle() } }
-                    }
+                    if size != .regular { facts }
+                    if size != .regular { actions; overview }
                     if item.isShow { episodes }
                     if !extras.cast.isEmpty { cast }
                 }
                 .frame(maxWidth: size == .regular ? 900 : .infinity, alignment: .leading)
                 .padding(.horizontal, size == .regular ? 48 : 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, -136)
+                .padding(.top, size == .regular ? 16 : -136)
             }
             .padding(.bottom, 130)
         }
@@ -100,6 +81,46 @@ struct DetailScreen: View {
             if item.isShow { await tv.fetchDetails(for: item.id); season = extras.seasons.first?.number ?? 1 }
             trailer = (try? await APIService.shared.fetchVideos(for: item.underlyingMedia))?.first(where: { $0.type == "Trailer" })?.youtubeURL
             providers = try? await APIService.shared.fetchWatchProviders(for: item.underlyingMedia)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            SourcesLauncher(item: item)
+            if trakt.isAuthenticated {
+                Button { Task { await discover.toggleWatchlist(item) } } label: {
+                    Image(systemName: discover.inWatchlist(item) ? "bookmark.fill" : "bookmark")
+                        .contentTransition(.symbolEffect(.replace))
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(discover.inWatchlist(item) ? Theme.wine : Theme.ink)
+                        .frame(width: 50, height: 50).glassEffect(.regular.interactive(), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.success, trigger: discover.inWatchlist(item))
+                if !item.isShow {
+                    Button { Task { await discover.toggleWatched(item) } } label: {
+                        Image(systemName: watched ? "checkmark.circle.fill" : "eye")
+                            .contentTransition(.symbolEffect(.replace))
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(watched ? Theme.ivy : Theme.ink)
+                            .frame(width: 50, height: 50).glassEffect(.regular.interactive(), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .sensoryFeedback(.success, trigger: watched)
+                }
+            }
+            if let trailer { Button { openURL(trailer) } label: { GlassCircle(systemName: "play.fill") }.buttonStyle(.plain) }
+            Button { state.whereToWatch = .init(providers: providers, from: tvFrame) } label: { GlassCircle(systemName: "tv.fill") }.buttonStyle(.plain)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tvFrame = $0 }
+                .opacity(state.whereToWatch?.from == tvFrame ? 0 : 1)
+        }
+    }
+
+    @ViewBuilder private var overview: some View {
+        if !item.underlyingMedia.overview.isEmpty {
+            Text(item.underlyingMedia.overview).font(.system(size: 15)).lineSpacing(3).foregroundStyle(Theme.ink2)
+                .lineLimit(overviewOpen ? nil : 3)
+                .onTapGesture { withAnimation(Theme.enter) { overviewOpen.toggle() } }
         }
     }
 

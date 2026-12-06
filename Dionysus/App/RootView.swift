@@ -17,6 +17,13 @@ struct RootView: View {
                     Tab("Library", systemImage: "rectangle.stack.fill", value: AppTab.library) { LibraryScreen() }
                     Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) { SettingsScreen() }
                     Tab(value: AppTab.search, role: .search) { SearchScreen(query: $query) }
+                    // the iPad sidebar, as Infuse lays it out; these never show in the iPhone tab bar
+                    TabSection("Browse") {
+                        ForEach([AppTab.movies, .shows, .watchlist, .recommended]) { t in
+                            Tab(t.title, systemImage: t.icon, value: t) { CategoryScreen(kind: t) }
+                                .defaultVisibility(.hidden, for: .tabBar)
+                        }
+                    }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
                 .tabViewStyle(.sidebarAdaptable)
@@ -168,7 +175,8 @@ struct BrandView: View {
     let splash: Bool
     let lettersIn: Bool
     let top: CGFloat
-    private var visible: Bool { !splash && state.tab == .home && !state.homeScrolled && state.homePath.isEmpty }
+    @Environment(\.horizontalSizeClass) private var size
+    private var visible: Bool { !splash && size != .regular && state.tab == .home && !state.homeScrolled && state.homePath.isEmpty }
     var body: some View {
         HStack(spacing: 8) {
             GrapeMark().frame(width: 30, height: 30)

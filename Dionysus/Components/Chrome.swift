@@ -26,16 +26,26 @@ struct PosterCell: View {
     var width: CGFloat = 128
     var source: String = "p"
     @Environment(\.horizontalSizeClass) private var size
-    private var w: CGFloat { size == .regular ? width * 1.3 : width }
+    private var w: CGFloat { size == .regular ? width * 1.05 : width }
     private var sid: String { "\(source)-\(item.key)" }
     var body: some View {
         NavigationLink(value: Route(item: item, source: sid)) {
-            CachedAsyncImage(url: tmdbURL(item.posterPath, "w342")) { phase in
-                if let img = phase.image { img.resizable().aspectRatio(contentMode: .fill) } else { Theme.tile }
+            VStack(alignment: .leading, spacing: 6) {
+                CachedAsyncImage(url: tmdbURL(item.posterPath, "w342")) { phase in
+                    if let img = phase.image { img.resizable().aspectRatio(contentMode: .fill) } else { Theme.tile }
+                }
+                .frame(width: w, height: w * 1.5)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .matchedTransitionSource(id: sid, in: ns) { $0.clipShape(RoundedRectangle(cornerRadius: 8)) }
+                if size == .regular {
+                    // Infuse captions every poster with its title and year
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                        Text(item.year).font(.system(size: 11)).foregroundStyle(Theme.ink3)
+                    }
+                    .frame(width: w, alignment: .leading)
+                }
             }
-            .frame(width: w, height: w * 1.5)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .matchedTransitionSource(id: sid, in: ns) { $0.clipShape(RoundedRectangle(cornerRadius: 8)) }
         }
         .buttonStyle(.plain)
         .recordsFrame(sid, in: state, item: item)
