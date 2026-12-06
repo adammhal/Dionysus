@@ -17,7 +17,7 @@ struct HomeScreen: View {
         NavigationStack(path: $state.homePath) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
-                    if size == .regular { infuseTop } else { hero }
+                    hero
                     if !trakt.upNext.isEmpty {
                         Shelf(title: "Up next", pitch: 310) { ForEach(trakt.upNext) { UpNextCard(up: $0, ns: ns) } }
                     }
@@ -67,55 +67,6 @@ struct HomeScreen: View {
             if ProcessInfo.processInfo.arguments.contains("-autoSources"), let m = vm.trendingMovies.first { state.sources = .init(item: m, season: nil, episode: nil, from: CGRect(x: 140, y: 560, width: 140, height: 50), onGot: {}) }
             #endif
             await trakt.refresh()
-        }
-    }
-
-    // Infuse on iPad: a plain title, large landscape cards to start, then coloured category tiles.
-    private var infuseTop: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            HStack {
-                Text("Home").font(.system(size: 34, weight: .bold)).tracking(-0.5)
-                Spacer()
-                Button { Task { await vm.loadAllContent(); await trakt.refresh() } } label: { GlassCircle(systemName: "arrow.clockwise", size: 40) }.buttonStyle(.plain)
-            }
-            .padding(.horizontal, 32).padding(.top, 72)
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 16) {
-                    ForEach(featured, id: \.key) { item in
-                        NavigationLink(value: Route(item: item, source: "feat-\(item.key)")) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ZStack {
-                                    ArtFill(url: tmdbURL(item.backdropPath, "w780"), height: 214).frame(width: 380)
-                                    Image(systemName: "play.fill").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
-                                        .frame(width: 52, height: 52).glassEffect(.regular, in: Circle())
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 15))
-                                .matchedTransitionSource(id: "feat-\(item.key)", in: ns)
-                                Text(item.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                                Text(item.year).font(.system(size: 12)).foregroundStyle(Theme.ink3)
-                            }
-                            .frame(width: 380, alignment: .leading)
-                        }
-                        .buttonStyle(.plain).recordsFrame("feat-\(item.key)", in: state, item: item)
-                    }
-                }
-                .padding(.horizontal, 32).scrollTargetLayout()
-            }
-            .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden)
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Browse").font(.system(size: 20, weight: .semibold)).padding(.horizontal, 32)
-                ScrollView(.horizontal) {
-                    HStack(spacing: 14) {
-                        CategoryTile(title: "Movies", icon: "film.fill", color: Theme.wine) { state.tab = .movies }
-                        CategoryTile(title: "TV shows", icon: "tv.fill", color: Theme.grape) { state.tab = .shows }
-                        CategoryTile(title: "Watchlist", icon: "bookmark.fill", color: Color(red: 0.24, green: 0.55, blue: 0.2)) { state.tab = .watchlist }
-                        CategoryTile(title: "Library", icon: "rectangle.stack.fill", color: Color(red: 0.85, green: 0.45, blue: 0.16)) { state.tab = .library }
-                        CategoryTile(title: "Genres", icon: "square.grid.2x2.fill", color: Color(red: 0.2, green: 0.42, blue: 0.82)) { state.tab = .search }
-                    }
-                    .padding(.horizontal, 32)
-                }
-                .scrollIndicators(.hidden)
-            }
         }
     }
 
@@ -215,58 +166,5 @@ struct ReadyCard: View {
             }
             .buttonStyle(.plain).recordsFrame("ready-\(item.key)", in: state, item: item)
         }
-    }
-}
-
-/// A coloured category tile, the way Infuse's Favorites row looks.
-struct CategoryTile: View {
-    let title: String
-    let icon: String
-    let color: Color
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: icon).font(.system(size: 28, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 132, height: 84).background(color, in: RoundedRectangle(cornerRadius: 15))
-                Text(title).font(.system(size: 13, weight: .medium))
-            }
-        }
-        .buttonStyle(.plain)
-        .sensoryFeedback(.selection, trigger: title)
-    }
-}
-
-/// A sidebar page on iPad: all movies, all shows, the watchlist, or recommendations, as a poster grid.
-struct CategoryScreen: View {
-    @EnvironmentObject var state: AppState
-    let kind: AppTab
-    @StateObject private var vm = HomeViewModel()
-    @StateObject private var trakt = TraktDiscover.shared
-    @Namespace private var ns
-    @State private var path = NavigationPath()
-    private var items: [MediaItem] {
-        switch kind {
-        case .movies: return vm.trendingMovies + vm.popularMovies.filter { m in !vm.trendingMovies.contains { $0.id == m.id } }
-        case .shows: return vm.trendingShows + vm.popularShows.filter { s in !vm.trendingShows.contains { $0.id == s.id } }
-        case .watchlist: return trakt.watchlist
-        default: return trakt.recommended
-        }
-    }
-    var body: some View {
-        NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(kind.title).font(.system(size: 34, weight: .bold)).tracking(-0.5).padding(.horizontal, 20).padding(.top, 72)
-                    PosterGrid(items: items, ns: ns, source: "cat\(kind.rawValue)")
-                }
-                .padding(.bottom, 120)
-            }
-            .scrollIndicators(.hidden)
-            .background(Theme.page)
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: Route.self) { r in DetailScreen(item: r.item).navigationTransition(.zoom(sourceID: r.source, in: ns)) }
-        }
-        .task { if vm.trendingMovies.isEmpty { await vm.loadAllContent() } }
     }
 }

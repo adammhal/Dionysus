@@ -13,20 +13,13 @@ struct RootView: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 TabView(selection: $state.tab) {
-                    Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeScreen() }
-                    Tab("Library", systemImage: "rectangle.stack.fill", value: AppTab.library) { LibraryScreen() }
-                    Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) { SettingsScreen() }
-                    Tab(value: AppTab.search, role: .search) { SearchScreen(query: $query) }
-                    // the iPad sidebar, as Infuse lays it out; these never show in the iPhone tab bar
-                    TabSection("Browse") {
-                        ForEach([AppTab.movies, .shows, .watchlist, .recommended]) { t in
-                            Tab(t.title, systemImage: t.icon, value: t) { CategoryScreen(kind: t) }
-                                .defaultVisibility(.hidden, for: .tabBar)
-                        }
-                    }
+                    Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeScreen().modifier(PadHidesSystemBar()) }
+                    Tab("Library", systemImage: "rectangle.stack.fill", value: AppTab.library) { LibraryScreen().modifier(PadHidesSystemBar()) }
+                    Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) { SettingsScreen().modifier(PadHidesSystemBar()) }
+                    Tab(value: AppTab.search, role: .search) { SearchScreen(query: $query).modifier(PadHidesSystemBar()) }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
-                .tabViewStyle(.sidebarAdaptable)
+                .modifier(PadBottomBar())
                 .tint(Theme.wine)
                 .sensoryFeedback(.selection, trigger: state.tab)
                 .sensoryFeedback(.success, trigger: state.libraryPulse)
@@ -175,8 +168,7 @@ struct BrandView: View {
     let splash: Bool
     let lettersIn: Bool
     let top: CGFloat
-    @Environment(\.horizontalSizeClass) private var size
-    private var visible: Bool { !splash && size != .regular && state.tab == .home && !state.homeScrolled && state.homePath.isEmpty }
+    private var visible: Bool { !splash && state.tab == .home && !state.homeScrolled && state.homePath.isEmpty }
     var body: some View {
         HStack(spacing: 8) {
             GrapeMark().frame(width: 30, height: 30)
@@ -198,4 +190,49 @@ struct BrandView: View {
         .animation(Theme.standard, value: visible)
         .allowsHitTesting(false)
     }
+}
+
+/// iPad only: the system tab bar lives at the top there, so hide it and float the same glass bar at the bottom,
+/// the way the iPhone and Infuse place it.
+struct PadBottomBar: ViewModifier {
+    @EnvironmentObject var state: AppState
+    @Environment(\.horizontalSizeClass) private var size
+    @Namespace private var pill
+    func body(content: Content) -> some View {
+        if size == .regular {
+            content
+                .overlay(alignment: .bottom) {
+                    GlassEffectContainer {
+                        HStack(spacing: 4) {
+                            ForEach([AppTab.home, .library, .settings, .search]) { t in
+                                Button { withAnimation(Theme.standard) { state.tab = t } } label: {
+                                    VStack(spacing: 3) {
+                                        Image(systemName: t.icon).font(.system(size: 19, weight: .semibold))
+                                        Text(t.title).font(.system(size: 10, weight: .semibold))
+                                    }
+                                    .foregroundStyle(state.tab == t ? Theme.wine : Theme.ink)
+                                    .frame(width: 96, height: 54)
+                                    .background { if state.tab == t { Capsule().fill(Color.white.opacity(0.12)).matchedGeometryEffect(id: "pill", in: pill) } }
+                                    .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(4)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                    }
+                    .padding(.bottom, 18)
+                    .offset(y: state.barMinimized ? 120 : 0)
+                    .animation(Theme.standard, value: state.barMinimized)
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// Hides the system tab bar inside a tab on iPad (it must be set per tab), so only the bottom glass bar shows.
+struct PadHidesSystemBar: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var size
+    func body(content: Content) -> some View { content.toolbarVisibility(size == .regular ? .hidden : .automatic, for: .tabBar) }
 }

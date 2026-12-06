@@ -4,10 +4,10 @@ import SwiftUI
 struct Route: Hashable { let item: MediaItem; let source: String }
 
 enum AppTab: Int, CaseIterable, Identifiable {
-    case home, library, settings, search, movies, shows, watchlist, recommended
+    case home, library, settings, search
     var id: Int { rawValue }
-    var title: String { ["Home", "Library", "Settings", "Search", "Movies", "TV shows", "Watchlist", "Recommended"][rawValue] }
-    var icon: String { ["house.fill", "rectangle.stack.fill", "gearshape.fill", "magnifyingglass", "film.fill", "tv.fill", "bookmark.fill", "sparkles"][rawValue] }
+    var title: String { ["Home", "Library", "Settings", "Search"][rawValue] }
+    var icon: String { ["house.fill", "rectangle.stack.fill", "gearshape.fill", "magnifyingglass"][rawValue] }
 }
 
 /// Shared state for the shell: the tab, the chrome fold, and the fly into Library.
