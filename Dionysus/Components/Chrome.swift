@@ -25,13 +25,15 @@ struct PosterCell: View {
     let ns: Namespace.ID
     var width: CGFloat = 128
     var source: String = "p"
+    @Environment(\.horizontalSizeClass) private var size
+    private var w: CGFloat { size == .regular ? width * 1.3 : width }
     private var sid: String { "\(source)-\(item.key)" }
     var body: some View {
         NavigationLink(value: Route(item: item, source: sid)) {
             CachedAsyncImage(url: tmdbURL(item.posterPath, "w342")) { phase in
                 if let img = phase.image { img.resizable().aspectRatio(contentMode: .fill) } else { Theme.tile }
             }
-            .frame(width: width, height: width * 1.5)
+            .frame(width: w, height: w * 1.5)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .matchedTransitionSource(id: sid, in: ns) { $0.clipShape(RoundedRectangle(cornerRadius: 8)) }
         }
@@ -45,10 +47,11 @@ struct Shelf<Content: View>: View {
     @ViewBuilder let content: Content
     var pitch: CGFloat = 138
     @State private var index = 0
+    @Environment(\.horizontalSizeClass) private var size
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.system(size: 20, weight: .semibold)).padding(.horizontal, 20)
-            ScrollView(.horizontal) { LazyHStack(spacing: 10) { content }.padding(.horizontal, 20).scrollTargetLayout() }
+            Text(title).font(.system(size: 20, weight: .semibold)).padding(.horizontal, size == .regular ? 32 : 20)
+            ScrollView(.horizontal) { LazyHStack(spacing: size == .regular ? 14 : 10) { content }.padding(.horizontal, size == .regular ? 32 : 20).scrollTargetLayout() }
                 .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden)
                 // a selection tick each time the row moves one item along, like the old carousel
                 .onScrollGeometryChange(for: Int.self) { Int(max(0, $0.contentOffset.x) / pitch) } action: { _, n in index = n }

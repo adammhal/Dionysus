@@ -19,6 +19,7 @@ struct RootView: View {
                     Tab(value: AppTab.search, role: .search) { SearchScreen(query: $query) }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
+                .tabViewStyle(.sidebarAdaptable)
                 .tint(Theme.wine)
                 .sensoryFeedback(.selection, trigger: state.tab)
                 .sensoryFeedback(.success, trigger: state.libraryPulse)

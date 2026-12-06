@@ -17,6 +17,8 @@ struct DetailScreen: View {
     @State private var epPosition: Int?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.horizontalSizeClass) private var size
+    private var artHeight: CGFloat { size == .regular ? 720 : 640 }
 
     private var watched: Bool {
         if case .movie(let m) = item { return trakt.watchedMovieIDs.contains(m.id) }
@@ -28,13 +30,14 @@ struct DetailScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .bottomLeading) {
-                    ArtFill(url: tmdbURL(item.backdropPath, "w1280"), height: 640)
+                    ArtFill(url: tmdbURL(item.backdropPath, size == .regular ? "original" : "w1280"), height: artHeight)
                     .offset(y: offset < 0 ? offset * 0.5 : 0)
                     // ui-taste: art-scrim (Infuse detail)
                     LinearGradient(stops: [.init(color: Theme.page.opacity(0.4), location: 0), .init(color: .clear, location: 0.2), .init(color: .clear, location: 0.42), .init(color: Theme.page, location: 1)], startPoint: .top, endPoint: .bottom)
-                    LogoImage(item: item, maxWidth: 260, maxHeight: 100, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 150)
+                    LogoImage(item: item, maxWidth: size == .regular ? 400 : 260, maxHeight: size == .regular ? 140 : 100, alignment: .leading)
+                        .padding(.horizontal, size == .regular ? 48 : 20).padding(.bottom, 150)
                 }
-                .frame(height: 640)
+                .frame(height: artHeight)
                 VStack(alignment: .leading, spacing: 18) {
                     facts
                     HStack(spacing: 10) {
@@ -74,7 +77,9 @@ struct DetailScreen: View {
                     if item.isShow { episodes }
                     if !extras.cast.isEmpty { cast }
                 }
-                .padding(.horizontal, 20)
+                .frame(maxWidth: size == .regular ? 900 : .infinity, alignment: .leading)
+                .padding(.horizontal, size == .regular ? 48 : 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, -136)
             }
             .padding(.bottom, 130)

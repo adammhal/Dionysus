@@ -11,5 +11,5 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 
 final class OrientationManager {
     static let shared = OrientationManager()
-    var mask: UIInterfaceOrientationMask = .portrait
+    var mask: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
 }

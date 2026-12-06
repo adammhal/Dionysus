@@ -8,6 +8,7 @@ struct SearchScreen: View {
     @StateObject private var discover = TraktDiscover.shared
     @StateObject private var files = DebridFilesViewModel()
     @State private var scope: Scope = .all
+    @Environment(\.horizontalSizeClass) private var size
     enum Scope: Hashable { case all, library, watchlist }
     private var watchlistHits: [MediaItem] { query.isEmpty ? discover.watchlist : discover.watchlist.filter { $0.title.localizedCaseInsensitiveContains(query) } }
     @Namespace private var ns
@@ -27,7 +28,7 @@ struct SearchScreen: View {
                         .task { if files.torrents.isEmpty { await files.loadAllTorrents() } }
                         .onChange(of: query, initial: true) { _, q in files.searchText = q }
                     } else if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: size == .regular ? [GridItem(.adaptive(minimum: 240), spacing: 14)] : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                             ForEach(Self.genres, id: \.0) { g in
                                 NavigationLink(value: Genre(id: g.0, name: g.1)) { GenreTile(genre: Genre(id: g.0, name: g.1)) }
                                     .buttonStyle(.plain)
@@ -108,8 +109,9 @@ struct PosterGrid: View {
     let items: [MediaItem]
     let ns: Namespace.ID
     var source = "grid"
+    @Environment(\.horizontalSizeClass) private var size
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+        LazyVGrid(columns: size == .regular ? [GridItem(.adaptive(minimum: 150), spacing: 14)] : Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: size == .regular ? 14 : 10) {
             ForEach(items, id: \.key) { item in
                 NavigationLink(value: Route(item: item, source: "\(source)-\(item.key)")) {
                     Color.clear.aspectRatio(2 / 3, contentMode: .fit)

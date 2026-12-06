@@ -49,7 +49,9 @@ struct SettingsScreen: View {
                     }
                     group("About", "info.circle.fill") { row("Version") { FormatBadge(text: "0.1.0 Beta") } }
                 }
+                .frame(maxWidth: 720)
                 .padding(.horizontal, 20).padding(.bottom, 120)
+                .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
             .background(Theme.page)

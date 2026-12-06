@@ -7,6 +7,8 @@ struct HomeScreen: View {
     @StateObject private var local = LocalLibrary.shared
     @Namespace private var ns
     @State private var heroIndex = 0
+    @Environment(\.horizontalSizeClass) private var size
+    private var heroHeight: CGFloat { size == .regular ? 760 : 640 }
     @State private var debugSources: MediaItem?
 
     private var featured: [MediaItem] { Array((vm.trendingMovies.prefix(4) + vm.trendingShows.prefix(2)).filter { $0.backdropPath != nil }) }
@@ -74,10 +76,10 @@ struct HomeScreen: View {
                     ZStack(alignment: .bottom) {
                         NavigationLink(value: Route(item: item, source: "hero-\(item.key)")) {
                             ZStack(alignment: .bottom) {
-                                ArtFill(url: tmdbURL(item.backdropPath, "w1280"), height: 640)
+                                ArtFill(url: tmdbURL(item.backdropPath, size == .regular ? "original" : "w1280"), height: heroHeight)
                                 // ui-taste: art-scrim (Apple TV hero)
                                 LinearGradient(stops: [.init(color: Theme.page.opacity(0.35), location: 0), .init(color: .clear, location: 0.22), .init(color: .clear, location: 0.5), .init(color: Theme.page.opacity(0.85), location: 0.8), .init(color: Theme.page, location: 1)], startPoint: .top, endPoint: .bottom)
-                                LogoImage(item: item).padding(.bottom, 116)
+                                LogoImage(item: item, maxWidth: size == .regular ? 420 : 280, maxHeight: size == .regular ? 150 : 104).padding(.bottom, 116)
                             }
                             .matchedTransitionSource(id: "hero-\(item.key)", in: ns)
                             .recordsFrame("hero-\(item.key)", in: state, item: item)
@@ -102,7 +104,7 @@ struct HomeScreen: View {
             .animation(Theme.standard, value: heroIndex)
             .padding(.bottom, 18)
         }
-        .frame(height: 640)
+        .frame(height: heroHeight)
     }
 }
 

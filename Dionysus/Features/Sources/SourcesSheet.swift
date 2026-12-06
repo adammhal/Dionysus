@@ -48,6 +48,11 @@ struct GrowPanel<Content: View>: View {
             let f = from.offsetBy(dx: -g.minX, dy: -g.minY)
             let to: CGRect = {
                 if let size { return CGRect(x: (geo.size.width - size.width) / 2, y: (geo.size.height - size.height) / 2, width: size.width, height: size.height) }
+                if geo.size.width > 700 {
+                    // iPad and Mac: a centred window rather than a near full-screen sheet
+                    let w = min(680, geo.size.width - 80), h = geo.size.height * 0.82
+                    return CGRect(x: (geo.size.width - w) / 2, y: (geo.size.height - h) / 2, width: w, height: h)
+                }
                 let top = geo.safeAreaInsets.top + 64, bottom = geo.safeAreaInsets.bottom + 18
                 return CGRect(x: 14, y: top, width: geo.size.width - 28, height: geo.size.height - top - bottom)
             }()
