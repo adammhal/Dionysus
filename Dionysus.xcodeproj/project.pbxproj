@@ -106,7 +106,6 @@
 			membershipExceptions = (
 				Secrets.swift,
 				SettingsManager.swift,
-				SharedCode.swift,
 			);
 			target = F08240082E3BE68D0070A0C2 /* DionysusTopShelf */;
 		};
@@ -122,7 +121,6 @@
 			membershipExceptions = (
 				Secrets.swift,
 				SettingsManager.swift,
-				SharedCode.swift,
 			);
 			target = F085E5812E35490900C84043 /* DionysusTV */;
 		};
@@ -180,6 +178,11 @@
 				F085E5B82E354AFE00C84043 /* Exceptions for "DionysusTV" folder in "DionysusTV" target */,
 			);
 			path = DionysusTV;
+			sourceTree = "<group>";
+		};
+		F0D10D0000000000000000A1 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -282,6 +285,7 @@
 				F085E5752E34538800C84043 /* Icons */,
 				F085E56E2E33DE2C00C84043 /* Fonts */,
 				F085E5412E32EB8F00C84043 /* Dionysus */,
+				F0D10D0000000000000000A1 /* Shared */,
 				F085E5542E32EB9000C84043 /* DionysusTests */,
 				F085E55E2E32EB9000C84043 /* DionysusUITests */,
 				F085E5832E35490900C84043 /* DionysusTV */,
@@ -324,6 +328,7 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
+				F0D10D0000000000000000A1 /* Shared */,
 				F082400D2E3BE68E0070A0C2 /* DionysusTopShelf */,
 			);
 			name = DionysusTopShelf;
@@ -348,6 +353,7 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
+				F0D10D0000000000000000A1 /* Shared */,
 				F085E5412E32EB8F00C84043 /* Dionysus */,
 				F085E56E2E33DE2C00C84043 /* Fonts */,
 				F085E5752E34538800C84043 /* Icons */,
@@ -421,6 +427,7 @@
 				F08240122E3BE68E0070A0C2 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
+				F0D10D0000000000000000A1 /* Shared */,
 				F085E5832E35490900C84043 /* DionysusTV */,
 			);
 			name = DionysusTV;
