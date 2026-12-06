@@ -29,7 +29,7 @@ struct PosterCell: View {
     private var w: CGFloat { size == .regular ? width * 1.05 : width }
     private var sid: String { "\(source)-\(item.key)" }
     var body: some View {
-        NavigationLink(value: Route(item: item, source: sid)) {
+        RouteLink(Route(item: item, source: sid)) {
             VStack(alignment: .leading, spacing: 6) {
                 CachedAsyncImage(url: tmdbURL(item.posterPath, "w342")) { phase in
                     if let img = phase.image { img.resizable().aspectRatio(contentMode: .fill) } else { Theme.tile }
@@ -107,5 +107,33 @@ struct ArtFill: View {
                 }
             }
             .clipped()
+    }
+}
+
+
+private struct SidePanelKey: EnvironmentKey { static let defaultValue = false }
+private struct InPanelKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// iPad and Mac in landscape: titles open in a panel on the right instead of pushing.
+    var sidePanelEnabled: Bool { get { self[SidePanelKey.self] } set { self[SidePanelKey.self] = newValue } }
+    /// True inside that panel.
+    var inSidePanel: Bool { get { self[InPanelKey.self] } set { self[InPanelKey.self] = newValue } }
+}
+
+/// Opens a title: a zoom push on iPhone and portrait iPad, the side panel on a wide iPad or Mac.
+struct RouteLink<Label: View>: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.sidePanelEnabled) private var side
+    @Environment(\.inSidePanel) private var inPanel
+    let route: Route
+    @ViewBuilder let label: Label
+    init(_ route: Route, @ViewBuilder label: () -> Label) { self.route = route; self.label = label() }
+    var body: some View {
+        if side && !inPanel {
+            Button { withAnimation(Theme.morph) { state.side = route } } label: { label }
+                .sensoryFeedback(.impact(weight: .light), trigger: state.side?.source == route.source)
+        } else {
+            NavigationLink(value: route) { label }
+        }
     }
 }

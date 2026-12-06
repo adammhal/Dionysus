@@ -30,6 +30,8 @@ struct SourcesLauncher: View {
 
 /// A window that grows out of the control you touched and shrinks back into it. Swipe the grabber down to close.
 struct GrowPanel<Content: View>: View {
+    @EnvironmentObject private var appState: AppState
+    private var sideFrame: CGRect? { appState.side == nil ? nil : appState.sideFrame }
     let from: CGRect
     let fromColor: Color
     let fromRadius: CGFloat
@@ -47,6 +49,7 @@ struct GrowPanel<Content: View>: View {
             let g = geo.frame(in: .global)
             let f = from.offsetBy(dx: -g.minX, dy: -g.minY)
             let to: CGRect = {
+                if size == nil, let sf = sideFrame { let f = sf.offsetBy(dx: -g.minX, dy: -g.minY); return f.insetBy(dx: 10, dy: 10) }
                 if let size { return CGRect(x: (geo.size.width - size.width) / 2, y: (geo.size.height - size.height) / 2, width: size.width, height: size.height) }
                 if geo.size.width > 700 {
                     // iPad and Mac: a centred window rather than a near full-screen sheet

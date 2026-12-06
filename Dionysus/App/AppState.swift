@@ -25,6 +25,9 @@ final class AppState: ObservableObject {
     @Published var libraryTabFrame: CGRect = .zero
     @Published var flight: Flight?
     @Published var libraryPulse = 0
+    /// The title open in the side panel (wide iPad and Mac).
+    @Published var side: Route?
+    @Published var sideFrame: CGRect?
     /// Sources open as a panel that grows out of the button you pressed.
     struct SourcesRequest: Identifiable { let id = UUID(); let item: MediaItem; let season: Int?; let episode: Int?; let from: CGRect; let onGot: () -> Void; var fromCard = false }
     /// Where to watch grows out of its round button the same way.

@@ -18,6 +18,7 @@ struct DetailScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.inSidePanel) private var inPanel
     private var artHeight: CGFloat { size == .regular ? 820 : 640 }
 
     private var watched: Bool {
@@ -72,7 +73,7 @@ struct DetailScreen: View {
         .background(Theme.page)
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .topLeading) {
-            Button { dismiss() } label: { GlassCircle(systemName: "chevron.left", size: 44) }.buttonStyle(.plain)
+            Button { if inPanel { withAnimation(Theme.morph) { state.side = nil } } else { dismiss() } } label: { GlassCircle(systemName: inPanel ? "xmark" : "chevron.left", size: 44) }.buttonStyle(.plain)
                 .padding(.leading, 16).padding(.top, 4)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: overviewOpen)

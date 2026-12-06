@@ -113,7 +113,7 @@ struct PosterGrid: View {
     var body: some View {
         LazyVGrid(columns: size == .regular ? [GridItem(.adaptive(minimum: 150), spacing: 14)] : Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: size == .regular ? 14 : 10) {
             ForEach(items, id: \.key) { item in
-                NavigationLink(value: Route(item: item, source: "\(source)-\(item.key)")) {
+                RouteLink(Route(item: item, source: "\(source)-\(item.key)")) {
                     Color.clear.aspectRatio(2 / 3, contentMode: .fit)
                         .overlay { CachedAsyncImage(url: tmdbURL(item.posterPath, "w342")) { p in if let img = p.image { img.resizable().scaledToFill() } else { Theme.tile } } }
                         .clipShape(RoundedRectangle(cornerRadius: 8))

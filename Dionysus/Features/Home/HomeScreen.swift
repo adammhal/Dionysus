@@ -33,7 +33,7 @@ struct HomeScreen: View {
                     Shelf(title: "Trending movies") { ForEach(vm.trendingMovies, id: \.key) { PosterCell(item: $0, ns: ns, source: "trend") } }
                     Shelf(title: "Top 10 this week", pitch: 230) {
                         ForEach(Array((vm.trendingMovies + vm.trendingShows).prefix(10).enumerated()), id: \.element.key) { i, item in
-                            NavigationLink(value: Route(item: item, source: "top-\(item.key)")) {
+                            RouteLink(Route(item: item, source: "top-\(item.key)")) {
                                 HStack(alignment: .bottom, spacing: -14) {
                                     Text("\(i + 1)").font(.system(size: 112, weight: .heavy)).tracking(-6).foregroundStyle(Theme.ink.opacity(0.16))
                                         .frame(height: 100, alignment: .bottom)
@@ -62,6 +62,7 @@ struct HomeScreen: View {
         .task {
             if vm.trendingMovies.isEmpty { await vm.loadAllContent() }
             #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-side"), let m = vm.trendingMovies.first { state.side = Route(item: m, source: "dbg") }
             if ProcessInfo.processInfo.arguments.contains("-openDetail"), let m = vm.trendingMovies.first { state.homePath.append(Route(item: m, source: "dbg")) }
             if ProcessInfo.processInfo.arguments.contains("-fakeScroll") { try? await Task.sleep(for: .seconds(5)); state.homeScrolled = true }
             if ProcessInfo.processInfo.arguments.contains("-autoSources"), let m = vm.trendingMovies.first { state.sources = .init(item: m, season: nil, episode: nil, from: CGRect(x: 140, y: 560, width: 140, height: 50), onGot: {}) }
@@ -75,7 +76,7 @@ struct HomeScreen: View {
             TabView(selection: $heroIndex) {
                 ForEach(Array(featured.enumerated()), id: \.element.key) { i, item in
                     ZStack(alignment: .bottom) {
-                        NavigationLink(value: Route(item: item, source: "hero-\(item.key)")) {
+                        RouteLink(Route(item: item, source: "hero-\(item.key)")) {
                             ZStack(alignment: .bottom) {
                                 ArtFill(url: tmdbURL(item.backdropPath, size == .regular ? "original" : "w1280"), height: heroHeight)
                                 // ui-taste: art-scrim (Apple TV hero)
@@ -88,7 +89,7 @@ struct HomeScreen: View {
                         .buttonStyle(.plain)
                         HStack(spacing: 10) {
                             SourcesLauncher(item: item, compact: true)
-                            NavigationLink(value: Route(item: item, source: "hero-\(item.key)")) { GlassCircle(systemName: "info") }.buttonStyle(.plain)
+                            RouteLink(Route(item: item, source: "hero-\(item.key)")) { GlassCircle(systemName: "info") }.buttonStyle(.plain)
                         }
                         .padding(.bottom, 46)
                     }
@@ -114,7 +115,7 @@ struct UpNextCard: View {
     let up: TraktDiscover.UpNext
     let ns: Namespace.ID
     var body: some View {
-        NavigationLink(value: Route(item: up.show, source: "up-\(up.show.key)")) {
+        RouteLink(Route(item: up.show, source: "up-\(up.show.key)")) {
             ZStack(alignment: .bottomLeading) {
                 CachedAsyncImage(url: tmdbURL(up.show.backdropPath, "w780")) { p in if let img = p.image { img.resizable().aspectRatio(contentMode: .fill) } else { Theme.tile } }
                     .frame(width: 300, height: 169).clipped()
@@ -149,7 +150,7 @@ struct ReadyCard: View {
     }
     var body: some View {
         if let item {
-            NavigationLink(value: Route(item: item, source: "ready-\(item.key)")) {
+            RouteLink(Route(item: item, source: "ready-\(item.key)")) {
                 ZStack {
                     CachedAsyncImage(url: tmdbURL(entry.backdropPath, "w780")) { p in if let img = p.image { img.resizable().aspectRatio(contentMode: .fill) } else { Theme.tile } }
                         .frame(width: 300, height: 169).clipped()

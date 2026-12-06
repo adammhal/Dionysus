@@ -9,20 +9,37 @@ struct RootView: View {
     @State private var lettersIn = false
     @State private var query = ""
     @Environment(\.horizontalSizeClass) private var outerSize
+    #if DEBUG
+    private let debugWide = ProcessInfo.processInfo.arguments.contains("-forceWide")
+    #else
+    private let debugWide = false
+    #endif
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
+                let wide = outerSize == .regular && ((geo.size.width > geo.size.height && geo.size.width >= 1000) || debugWide)
+                HStack(spacing: 0) {
                 TabView(selection: $state.tab) {
                     Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeScreen().environment(\.horizontalSizeClass, outerSize) }
                     Tab("Library", systemImage: "rectangle.stack.fill", value: AppTab.library) { LibraryScreen().environment(\.horizontalSizeClass, outerSize) }
                     Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) { SettingsScreen().environment(\.horizontalSizeClass, outerSize) }
                     Tab(value: AppTab.search, role: .search) { SearchScreen(query: $query).environment(\.horizontalSizeClass, outerSize) }
                 }
-                .tabBarMinimizeBehavior(.onScrollDown)
+                .tabBarMinimizeBehavior(outerSize == .regular ? .never : .onScrollDown)  // iPad: the bar is far from the content, so it stays put
                 // iPad: ask the system tab bar for its compact (iPhone) form, so it sits at the bottom with the native
                 // Liquid Glass drag, the way Infuse does it. Each tab gets the real size class back above.
                 .environment(\.horizontalSizeClass, .compact)
+                .environment(\.sidePanelEnabled, wide)
+                if wide, let route = state.side {
+                    SidePanel(route: route)
+                        .frame(width: geo.size.width * 0.4)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .id(route.source)
+                }
+                }
+                .animation(Theme.morph, value: state.side?.source)
+                .onChange(of: wide) { _, w in if !w { state.side = nil } }
                 .tint(Theme.wine)
                 .sensoryFeedback(.selection, trigger: state.tab)
                 .sensoryFeedback(.success, trigger: state.libraryPulse)
@@ -192,5 +209,24 @@ struct BrandView: View {
         .offset(y: state.homeScrolled ? -8 : 0)
         .animation(Theme.standard, value: visible)
         .allowsHitTesting(false)
+    }
+}
+
+/// The right-hand panel: a title's page, sized for the panel, with its own close button.
+struct SidePanel: View {
+    @EnvironmentObject var state: AppState
+    let route: Route
+    var body: some View {
+        NavigationStack {
+            DetailScreen(item: route.item)
+                .environment(\.horizontalSizeClass, .compact)
+                .environment(\.inSidePanel, true)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 26))
+        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(Theme.hair))
+        .padding(.vertical, 12).padding(.trailing, 12).padding(.leading, 4)
+        .background(Theme.page)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { state.sideFrame = $0 }
+        .onDisappear { state.sideFrame = nil }
     }
 }
