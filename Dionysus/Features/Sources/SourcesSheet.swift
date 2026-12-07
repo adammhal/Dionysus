@@ -125,6 +125,7 @@ struct SourcesSheet: View {
     @State private var searching = false
     @State private var openID: String?
     @State private var phases: [String: GetButton.Phase] = [:]
+    @State private var problems: [String: Problem] = [:]
     @State private var inspecting: Torrent?
     @State private var confirmedInspect = false
     @State private var imdb: String?
@@ -136,8 +137,14 @@ struct SourcesSheet: View {
         if item.isShow { return item.title }
         return "\(item.title) \(item.year)"
     }
+    /// The season and episode the list is for: typed into the search ("s06e02") or from the card that opened it.
+    private var target: (season: Int?, episode: Int?) {
+        if let custom = customQuery, let t = ReleaseMatcher.target(in: custom) { return (t.season, t.episode) }
+        if customQuery != nil { return (nil, nil) }
+        return (season, episode)
+    }
     private var rows: [Torrent] {
-        vm.torrents.filter { $0.magnet != nil }
+        ReleaseMatcher.filter(vm.torrents.filter { $0.magnet != nil }, season: target.season, episode: target.episode)
             .filter { filter == "All" || (filter == "4K" && $0.quality == "2160p") || (filter == "1080" && $0.quality == "1080p") || (filter == "instant" && $0.rdCached == true) }
             .filter { nameQuery.isEmpty || nameQuery == (customQuery ?? query) || $0.name.localizedCaseInsensitiveContains(nameQuery) }
             .sorted { ($0.rdCached == true ? 1 : 0, rank($0.quality)) > ($1.rdCached == true ? 1 : 0, rank($1.quality)) }
@@ -280,6 +287,10 @@ struct SourcesSheet: View {
                 }
                 .padding(.bottom, 12)
                 .transition(.opacity.combined(with: .move(edge: .top)))
+                if phases[t.id] == .failed, let p = problems[t.id] {
+                    ProblemCard(problem: p).padding(.bottom, 12)
+                        .transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
+                }
             }
         }
         .padding(.horizontal, 8)
@@ -292,6 +303,7 @@ struct SourcesSheet: View {
 
     private func get(_ t: Torrent) {
         guard let magnet = t.magnet, phases[t.id] == nil || phases[t.id] == .failed else { return }
+        withAnimation(Theme.standard) { problems[t.id] = nil }
         phases[t.id] = .working(0.08)
         Task {
             let ramp = Task { @MainActor in
@@ -299,20 +311,29 @@ struct SourcesSheet: View {
                 while !Task.isCancelled, p < 0.6 { try? await Task.sleep(for: .milliseconds(180)); p += 0.03; if case .working = phases[t.id] { phases[t.id] = .working(p) } }
             }
             await vm.startAddTorrent(magnet: magnet)
-            guard vm.addState != .error, vm.pendingTorrentId != nil else { ramp.cancel(); phases[t.id] = .failed; return }
+            guard vm.addState != .error, vm.pendingTorrentId != nil else { ramp.cancel(); fail(t); return }
             phases[t.id] = .working(0.7)
+            let tid = vm.pendingTorrentId
             await vm.confirmTorrent()
             ramp.cancel()
-            guard vm.addState == .success else { phases[t.id] = .failed; return }
+            guard vm.addState == .success else { fail(t); return }
             phases[t.id] = .working(1)
             try? await Task.sleep(for: .milliseconds(260))
             phases[t.id] = .done
             LocalLibrary.shared.add(item, quality: t.quality)
+            if let tid { LiveDownloads.shared.track(torrentId: tid, item: item, season: target.season, episode: target.episode, torrent: t) }
             onGot()
             try? await Task.sleep(for: .milliseconds(650))
             onClose()
             try? await Task.sleep(for: .milliseconds(560))
             state.landInLibrary(item)
+        }
+    }
+
+    private func fail(_ t: Torrent) {
+        withAnimation(Theme.enter) {
+            phases[t.id] = .failed
+            problems[t.id] = vm.addProblem ?? Problem(icon: "exclamationmark.triangle.fill", title: "Couldn't add", detail: "Real-Debrid didn't accept this source. Try another.")
         }
     }
 
@@ -324,7 +345,7 @@ struct SourcesSheet: View {
     @ViewBuilder private func inspection(_ t: Torrent) -> some View {
         if let info = vm.pendingTorrentInfo {
             InspectSheet(info: info, quality: t.quality, vm: vm,
-                         onGet: { confirmedInspect = true; inspecting = nil; Task { await vm.confirmTorrent(); LocalLibrary.shared.add(item, quality: t.quality); onGot(); phases[t.id] = .done } },
+                         onGet: { confirmedInspect = true; inspecting = nil; let tid = vm.pendingTorrentId; Task { await vm.confirmTorrent(); LocalLibrary.shared.add(item, quality: t.quality); if vm.addState == .success, let tid { LiveDownloads.shared.track(torrentId: tid, item: item, season: target.season, episode: target.episode, torrent: t) }; onGot(); phases[t.id] = .done } },
                          onCancel: { inspecting = nil })
         }
     }

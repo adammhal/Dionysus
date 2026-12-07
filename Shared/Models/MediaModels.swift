@@ -373,6 +373,10 @@ struct RealDebridTorrentInfo: Codable, Identifiable {
     let status: String
     let links: [String]
     let files: [RealDebridFile]
+    /// Download progress 0 to 100, bytes per second, and peers, while Real-Debrid is downloading.
+    var progress: Double? = nil
+    var speed: Int? = nil
+    var seeders: Int? = nil
 }
 
 struct RealDebridUnrestrictResponse: Codable {

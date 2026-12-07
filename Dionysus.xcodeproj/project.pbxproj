@@ -12,6 +12,8 @@
 		F082401C2E3BF3670070A0C2 /* ColorThiefSwift in Frameworks */ = {isa = PBXBuildFile; productRef = F082401B2E3BF3670070A0C2 /* ColorThiefSwift */; };
 		F085E5BB2E35FADD00C84043 /* ColorThiefSwift in Frameworks */ = {isa = PBXBuildFile; productRef = F085E5BA2E35FADD00C84043 /* ColorThiefSwift */; };
 		F085E5BD2E35FB2D00C84043 /* ColorThiefSwift in Frameworks */ = {isa = PBXBuildFile; productRef = F085E5BC2E35FB2D00C84043 /* ColorThiefSwift */; };
+		F0A7C0DE000000000000000B /* DionysusWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = F0A7C0DE0000000000000003 /* DionysusWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F0A7C0DE0000000000000031 /* DionysusLive.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F0A7C0DE0000000000000023 /* DionysusLive.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -50,6 +52,20 @@
 			remoteGlobalIDString = F085E5812E35490900C84043;
 			remoteInfo = DionysusTV;
 		};
+		F0A7C0DE000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F085E5372E32EB8F00C84043 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F0A7C0DE0000000000000004;
+			remoteInfo = DionysusWatch;
+		};
+		F0A7C0DE0000000000000032 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F085E5372E32EB8F00C84043 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F0A7C0DE0000000000000024;
+			remoteInfo = DionysusLive;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -59,6 +75,7 @@
 			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
 			dstSubfolderSpec = 16;
 			files = (
+				F0A7C0DE000000000000000B /* DionysusWatch.app in Embed Watch Content */,
 			);
 			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -74,15 +91,20 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F0A7C0DE0000000000000034 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F0A7C0DE0000000000000031 /* DionysusLive.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		F01AD4E72E81CE030047AC87 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		F01AD4E82E81CE030047AC87 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
-		F01AD4E92E81CE030047AC87 /* DionysusWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DionysusWatchApp.swift; sourceTree = "<group>"; };
-		F01AD4EB2E81CE030047AC87 /* DionysusWatch_Watch_AppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DionysusWatch_Watch_AppTests.swift; sourceTree = "<group>"; };
-		F01AD4ED2E81CE030047AC87 /* DionysusWatch_Watch_AppUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DionysusWatch_Watch_AppUITests.swift; sourceTree = "<group>"; };
-		F01AD4EE2E81CE030047AC87 /* DionysusWatch_Watch_AppUITestsLaunchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DionysusWatch_Watch_AppUITestsLaunchTests.swift; sourceTree = "<group>"; };
 		F08240092E3BE68D0070A0C2 /* DionysusTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DionysusTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F082400B2E3BE68E0070A0C2 /* TVServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = TVServices.framework; path = Library/Frameworks/TVServices.framework; sourceTree = DEVELOPER_DIR; };
 		F085E53F2E32EB8F00C84043 /* Dionysus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Dionysus.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -91,6 +113,8 @@
 		F085E5822E35490900C84043 /* DionysusTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DionysusTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F085E5932E35490B00C84043 /* DionysusTVTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DionysusTVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F085E59D2E35490B00C84043 /* DionysusTVUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DionysusTVUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0A7C0DE0000000000000003 /* DionysusWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DionysusWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0A7C0DE0000000000000023 /* DionysusLive.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DionysusLive.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -131,6 +155,29 @@
 			);
 			target = F085E5812E35490900C84043 /* DionysusTV */;
 		};
+		F0A7C0DE0000000000000002 /* Exceptions for "Dionysus" folder in "DionysusWatch" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Secrets.swift,
+				SettingsManager.swift,
+			);
+			target = F0A7C0DE0000000000000004 /* DionysusWatch */;
+		};
+		F0A7C0DE0000000000000022 /* Exceptions for "Dionysus" folder in "DionysusLive" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Secrets.swift,
+				SettingsManager.swift,
+			);
+			target = F0A7C0DE0000000000000024 /* DionysusLive */;
+		};
+		F0A7C0DE000000000000002A /* Exceptions for "DionysusLive" folder in "DionysusLive" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = F0A7C0DE0000000000000024 /* DionysusLive */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -148,6 +195,8 @@
 				F085E5722E33DE7D00C84043 /* Exceptions for "Dionysus" folder in "Dionysus" target */,
 				F085E5B62E354AE200C84043 /* Exceptions for "Dionysus" folder in "DionysusTV" target */,
 				F082401A2E3BE6C30070A0C2 /* Exceptions for "Dionysus" folder in "DionysusTopShelf" target */,
+				F0A7C0DE0000000000000002 /* Exceptions for "Dionysus" folder in "DionysusWatch" target */,
+				F0A7C0DE0000000000000022 /* Exceptions for "Dionysus" folder in "DionysusLive" target */,
 			);
 			path = Dionysus;
 			sourceTree = "<group>";
@@ -183,6 +232,19 @@
 		F0D10D0000000000000000A1 /* Shared */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Shared;
+			sourceTree = "<group>";
+		};
+		F0A7C0DE0000000000000001 /* DionysusWatch */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = DionysusWatch;
+			sourceTree = "<group>";
+		};
+		F0A7C0DE0000000000000021 /* DionysusLive */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F0A7C0DE000000000000002A /* Exceptions for "DionysusLive" folder in "DionysusLive" target */,
+			);
+			path = DionysusLive;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -241,36 +303,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F0A7C0DE0000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A7C0DE0000000000000026 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		F01AD4EA2E81CE030047AC87 /* Dionysus Watch App */ = {
-			isa = PBXGroup;
-			children = (
-				F01AD4E72E81CE030047AC87 /* Assets.xcassets */,
-				F01AD4E82E81CE030047AC87 /* ContentView.swift */,
-				F01AD4E92E81CE030047AC87 /* DionysusWatchApp.swift */,
-			);
-			path = "Dionysus Watch App";
-			sourceTree = "<group>";
-		};
-		F01AD4EC2E81CE030047AC87 /* Dionysus Watch AppTests */ = {
-			isa = PBXGroup;
-			children = (
-				F01AD4EB2E81CE030047AC87 /* DionysusWatch_Watch_AppTests.swift */,
-			);
-			path = "Dionysus Watch AppTests";
-			sourceTree = "<group>";
-		};
-		F01AD4EF2E81CE030047AC87 /* Dionysus Watch AppUITests */ = {
-			isa = PBXGroup;
-			children = (
-				F01AD4ED2E81CE030047AC87 /* DionysusWatch_Watch_AppUITests.swift */,
-				F01AD4EE2E81CE030047AC87 /* DionysusWatch_Watch_AppUITestsLaunchTests.swift */,
-			);
-			path = "Dionysus Watch AppUITests";
-			sourceTree = "<group>";
-		};
 		F082400A2E3BE68E0070A0C2 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
@@ -290,6 +339,8 @@
 				F085E55E2E32EB9000C84043 /* DionysusUITests */,
 				F085E5832E35490900C84043 /* DionysusTV */,
 				F082400D2E3BE68E0070A0C2 /* DionysusTopShelf */,
+				F0A7C0DE0000000000000001 /* DionysusWatch */,
+				F0A7C0DE0000000000000021 /* DionysusLive */,
 				F082400A2E3BE68E0070A0C2 /* Frameworks */,
 				F085E5402E32EB8F00C84043 /* Products */,
 			);
@@ -298,9 +349,6 @@
 		F085E5402E32EB8F00C84043 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				F01AD4EA2E81CE030047AC87 /* Dionysus Watch App */,
-				F01AD4EC2E81CE030047AC87 /* Dionysus Watch AppTests */,
-				F01AD4EF2E81CE030047AC87 /* Dionysus Watch AppUITests */,
 				F085E53F2E32EB8F00C84043 /* Dionysus.app */,
 				F085E5512E32EB9000C84043 /* DionysusTests.xctest */,
 				F085E55B2E32EB9000C84043 /* DionysusUITests.xctest */,
@@ -308,6 +356,8 @@
 				F085E5932E35490B00C84043 /* DionysusTVTests.xctest */,
 				F085E59D2E35490B00C84043 /* DionysusTVUITests.xctest */,
 				F08240092E3BE68D0070A0C2 /* DionysusTopShelf.appex */,
+				F0A7C0DE0000000000000003 /* DionysusWatch.app */,
+				F0A7C0DE0000000000000023 /* DionysusLive.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -347,10 +397,13 @@
 				F085E53C2E32EB8F00C84043 /* Frameworks */,
 				F085E53D2E32EB8F00C84043 /* Resources */,
 				F03CA1182E81CD2D003F6558 /* Embed Watch Content */,
+				F0A7C0DE0000000000000034 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				F0A7C0DE000000000000000D /* PBXTargetDependency */,
+				F0A7C0DE0000000000000033 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				F0D10D0000000000000000A1 /* Shared */,
@@ -478,6 +531,52 @@
 			productReference = F085E59D2E35490B00C84043 /* DionysusTVUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		F0A7C0DE0000000000000004 /* DionysusWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0A7C0DE0000000000000008 /* Build configuration list for PBXNativeTarget "DionysusWatch" */;
+			buildPhases = (
+				F0A7C0DE0000000000000005 /* Sources */,
+				F0A7C0DE0000000000000006 /* Frameworks */,
+				F0A7C0DE0000000000000007 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F0D10D0000000000000000A1 /* Shared */,
+				F0A7C0DE0000000000000001 /* DionysusWatch */,
+			);
+			name = DionysusWatch;
+			packageProductDependencies = (
+			);
+			productName = DionysusWatch;
+			productReference = F0A7C0DE0000000000000003 /* DionysusWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F0A7C0DE0000000000000024 /* DionysusLive */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0A7C0DE0000000000000028 /* Build configuration list for PBXNativeTarget "DionysusLive" */;
+			buildPhases = (
+				F0A7C0DE0000000000000025 /* Sources */,
+				F0A7C0DE0000000000000026 /* Frameworks */,
+				F0A7C0DE0000000000000027 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F0D10D0000000000000000A1 /* Shared */,
+				F0A7C0DE0000000000000021 /* DionysusLive */,
+			);
+			name = DionysusLive;
+			packageProductDependencies = (
+			);
+			productName = DionysusLive;
+			productReference = F0A7C0DE0000000000000023 /* DionysusLive.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -488,6 +587,12 @@
 				LastSwiftUpdateCheck = 2600;
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
+					F0A7C0DE0000000000000024 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					F0A7C0DE0000000000000004 = {
+						CreatedOnToolsVersion = 27.0;
+					};
 					F08240082E3BE68D0070A0C2 = {
 						CreatedOnToolsVersion = 16.0;
 					};
@@ -539,6 +644,8 @@
 				F085E5922E35490B00C84043 /* DionysusTVTests */,
 				F085E59C2E35490B00C84043 /* DionysusTVUITests */,
 				F08240082E3BE68D0070A0C2 /* DionysusTopShelf */,
+				F0A7C0DE0000000000000004 /* DionysusWatch */,
+				F0A7C0DE0000000000000024 /* DionysusLive */,
 			);
 		};
 /* End PBXProject section */
@@ -587,6 +694,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F085E59B2E35490B00C84043 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A7C0DE0000000000000007 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A7C0DE0000000000000027 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -645,6 +766,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F0A7C0DE0000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A7C0DE0000000000000025 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -672,6 +807,16 @@
 			isa = PBXTargetDependency;
 			target = F085E5812E35490900C84043 /* DionysusTV */;
 			targetProxy = F085E59E2E35490B00C84043 /* PBXContainerItemProxy */;
+		};
+		F0A7C0DE000000000000000D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F0A7C0DE0000000000000004 /* DionysusWatch */;
+			targetProxy = F0A7C0DE000000000000000C /* PBXContainerItemProxy */;
+		};
+		F0A7C0DE0000000000000033 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F0A7C0DE0000000000000024 /* DionysusLive */;
+			targetProxy = F0A7C0DE0000000000000032 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -860,6 +1005,8 @@
 		F085E5662E32EB9000C84043 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Dionysus/Dionysus.entitlements;
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = Dionysus;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
@@ -892,6 +1039,8 @@
 		F085E5672E32EB9000C84043 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Dionysus/Dionysus.entitlements;
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = Dionysus;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
@@ -1119,6 +1268,122 @@
 			};
 			name = Release;
 		};
+		F0A7C0DE0000000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Dionysus;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = BV94GNRP6Y;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Dionysus;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = adammmhal.Dionysus;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = adammmhal.Dionysus.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		F0A7C0DE000000000000000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Dionysus;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = BV94GNRP6Y;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Dionysus;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = adammmhal.Dionysus;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = adammmhal.Dionysus.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
+		F0A7C0DE0000000000000029 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = DionysusLive/DionysusLive.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = BV94GNRP6Y;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DionysusLive/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Dionysus;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = adammmhal.Dionysus.Live;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F0A7C0DE000000000000002B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = DionysusLive/DionysusLive.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = BV94GNRP6Y;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DionysusLive/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Dionysus;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = adammmhal.Dionysus.Live;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1190,6 +1455,24 @@
 			buildConfigurations = (
 				F085E5AC2E35490B00C84043 /* Debug */,
 				F085E5AD2E35490B00C84043 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0A7C0DE0000000000000008 /* Build configuration list for PBXNativeTarget "DionysusWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0A7C0DE0000000000000009 /* Debug */,
+				F0A7C0DE000000000000000A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0A7C0DE0000000000000028 /* Build configuration list for PBXNativeTarget "DionysusLive" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0A7C0DE0000000000000029 /* Debug */,
+				F0A7C0DE000000000000002B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

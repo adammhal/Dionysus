@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeScreen: View {
     @EnvironmentObject var state: AppState
     @StateObject private var vm = HomeViewModel()
+    @State private var livePreview: MediaItem?
     @StateObject private var trakt = TraktDiscover.shared
     @StateObject private var local = LocalLibrary.shared
     @Namespace private var ns
@@ -59,12 +60,17 @@ struct HomeScreen: View {
             }
             .toolbar(.hidden, for: .navigationBar)
         }
+        #if DEBUG
+        .overlay { if let m = livePreview { LivePreview(item: m) } }
+        #endif
         .task {
             if vm.trendingMovies.isEmpty { await vm.loadAllContent() }
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-side"), let m = vm.trendingMovies.first { state.side = Route(item: m, source: "dbg") }
             if ProcessInfo.processInfo.arguments.contains("-openDetail"), let m = vm.trendingMovies.first { state.homePath.append(Route(item: m, source: "dbg")) }
             if ProcessInfo.processInfo.arguments.contains("-fakeScroll") { try? await Task.sleep(for: .seconds(5)); state.homeScrolled = true }
+            if ProcessInfo.processInfo.arguments.contains("-liveDemo"), let m = vm.trendingMovies.first { LiveDownloads.shared.demo(m) }
+            if ProcessInfo.processInfo.arguments.contains("-livePreview"), let m = vm.trendingMovies.first { LiveDownloads.shared.demo(m); try? await Task.sleep(for: .seconds(2)); livePreview = m }
             if ProcessInfo.processInfo.arguments.contains("-autoSources"), let m = vm.trendingMovies.first { state.sources = .init(item: m, season: nil, episode: nil, from: CGRect(x: 140, y: 560, width: 140, height: 50), onGot: {}) }
             #endif
             await trakt.refresh()

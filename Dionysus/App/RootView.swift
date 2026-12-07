@@ -47,8 +47,8 @@ struct RootView: View {
                 BrandView(splash: !splashFading, lettersIn: lettersIn, top: topInset + 4)
                 if splash { splashView(geo) }
             }
-            .onAppear { state.libraryTabFrame = libraryTabEstimate(geo) }
-            .onChange(of: geo.size) { _, _ in state.libraryTabFrame = libraryTabEstimate(geo) }
+            .onAppear { measureBar(geo) }
+            .onChange(of: geo.size) { _, _ in measureBar(geo) }
         }
         .ignoresSafeArea()
         .overlay { PanelHost() }
@@ -74,6 +74,14 @@ struct RootView: View {
     private var topInset: CGFloat { (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 59 }
 
     /// The system bar gives no frame, so the fly aims at the Library tab's usual place.
+    private func measureBar(_ geo: GeometryProxy) {
+        state.libraryTabFrame = libraryTabEstimate(geo)
+        let g = geo.frame(in: .global), y = g.maxY - geo.safeAreaInsets.bottom - 46
+        // iPad's bar never minimizes, so its "minimized" target is just the Library tab.
+        state.barLeftFrame = outerSize == .regular ? state.libraryTabFrame : CGRect(x: g.minX + 22, y: y, width: 44, height: 44)
+        state.barRightFrame = CGRect(x: g.maxX - 22 - 44, y: y, width: 44, height: 44)
+    }
+
     private func libraryTabEstimate(_ geo: GeometryProxy) -> CGRect {
         let g = geo.frame(in: .global), w = g.width - 32 - 62 - 12
         return CGRect(x: g.minX + 16 + w / 2 - 22, y: g.maxY - geo.safeAreaInsets.bottom - 46, width: 44, height: 44)
@@ -132,7 +140,7 @@ struct FlightView: View {
             CachedAsyncImage(url: flight.image) { phase in
                 if let img = phase.image { img.resizable().aspectRatio(contentMode: .fill) } else { Theme.tile }
             }
-            .modifier(FlyPath(t: t, from: flight.from.offsetBy(dx: -origin.x, dy: -origin.y), to: state.libraryTabFrame.offsetBy(dx: -origin.x, dy: -origin.y)))
+            .modifier(FlyPath(t: t, from: flight.from.offsetBy(dx: -origin.x, dy: -origin.y), to: flight.to.offsetBy(dx: -origin.x, dy: -origin.y)))
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)

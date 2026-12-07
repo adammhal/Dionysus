@@ -1,4 +1,4 @@
-#if canImport(ColorThiefSwift)
+#if canImport(ColorThiefSwift) && !WIDGET_EXTENSION
 import ColorThiefSwift
 import Foundation
 import SwiftUI

@@ -11,7 +11,11 @@ struct DionysusApp: App {
                 .environmentObject(state)
                 .preferredColorScheme(.dark)
                 .task { await APIService.shared.pingServer() }
-                .onOpenURL { TraktService.shared.handle(url: $0) }
+                .onOpenURL { url in
+                    // The Live Activity opens dionysus://library?item=...; everything else is the Trakt callback.
+                    if url.host == "library" { state.homePath = NavigationPath(); state.tab = .library; return }
+                    TraktService.shared.handle(url: url)
+                }
         }
     }
 }

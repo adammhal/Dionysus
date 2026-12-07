@@ -14,6 +14,7 @@ enum APIError: LocalizedError {
     case unknown(statusCode: Int, body: String?)
     case torrentFailed(status: String)
     case infringingFile
+    case realDebridCode(code: Int, raw: String)
 
     var errorDescription: String? {
         switch self {
@@ -51,11 +52,21 @@ enum APIError: LocalizedError {
             return "Torrent \(reason) on Real-Debrid."
         case .infringingFile:
             return "Real-Debrid has blocked this torrent due to a copyright claim. Try a different source."
+        case .realDebridCode(let code, let raw):
+            let p = APIError.realDebrid(code: code, raw: raw)
+            return "\(p.title). \(p.detail)"
         }
     }
 
     static func from(httpResponse: HTTPURLResponse, data: Data, service: String) -> APIError {
         let body = String(data: data, encoding: .utf8)
+        // Real-Debrid sends {"error": "too_many_active_downloads", "error_code": 21}. Use the code; it says why.
+        if service == "Real-Debrid",
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let code = json["error_code"] as? Int {
+            if code == 8 { return .unauthorized(service: service) }
+            return .realDebridCode(code: code, raw: json["error"] as? String ?? "")
+        }
         switch httpResponse.statusCode {
         case 401:
             return .unauthorized(service: service)
@@ -335,6 +346,9 @@ class APIService {
     private func waitForFileSelection(id: String) async throws -> RealDebridTorrentInfo {
         for _ in 0..<15 {
             let info = try await fetchTorrentInfo(id: id)
+            if ["error", "dead", "virus", "magnet_error"].contains(info.status) {
+                throw APIError.torrentFailed(status: info.status)
+            }
             if info.status != "magnet_conversion" {
                 return info
             }

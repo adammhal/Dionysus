@@ -23,6 +23,9 @@ final class AppState: ObservableObject {
     var sourceFrames: [String: CGRect] = [:]
     var lastSource: [String: String] = [:]
     @Published var libraryTabFrame: CGRect = .zero
+    /// Where the minimized bar's tab button sits (bottom left) and the search button (bottom right).
+    @Published var barLeftFrame: CGRect = .zero
+    @Published var barRightFrame: CGRect = .zero
     @Published var flight: Flight?
     @Published var libraryPulse = 0
     /// The title open in the side panel (wide iPad and Mac).
@@ -35,17 +38,20 @@ final class AppState: ObservableObject {
     @Published var whereToWatch: ProvidersRequest?
     @Published var sources: SourcesRequest?
 
-    struct Flight: Identifiable, Equatable { let id = UUID(); let image: URL?; let from: CGRect }
+    struct Flight: Identifiable, Equatable { let id = UUID(); let image: URL?; let from: CGRect; let to: CGRect }
 
     /// After a Get: close everything back to Home, then fly the poster into the Library tab.
     func landInLibrary(_ item: MediaItem) {
+        // The target is wherever Library can be reached right now: on Search, the button at the bottom right;
+        // with the bar minimized by scrolling, its tab button at the bottom left; otherwise the Library tab itself.
+        let onSearch = tab == .search
+        let to = onSearch ? barRightFrame : barMinimized ? barLeftFrame : libraryTabFrame
         homePath = NavigationPath(); searchPath = NavigationPath()
-        barMinimized = false
-        if tab != .home { tab = .home }
+        if !onSearch && tab != .home { tab = .home }
         let from = sourceFrames[lastSource[item.key] ?? item.key] ?? CGRect(x: 150, y: 300, width: 128, height: 192)
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(520))
-            flight = Flight(image: tmdbURL(item.posterPath, "w342"), from: from)
+            flight = Flight(image: tmdbURL(item.posterPath, "w342"), from: from, to: to)
         }
     }
 }

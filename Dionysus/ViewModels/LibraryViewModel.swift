@@ -31,6 +31,8 @@ class LibraryViewModel: ObservableObject {
     @Published var chapterNames: [String]? = nil
     @Published var previewErrorMessage: String? = nil
     @Published var addErrorMessage: String? = nil
+    /// Why the last add failed, for the Sources row.
+    @Published var addProblem: Problem? = nil
 
     init() {
         // Clean up any torrent left pending from a previous session (e.g. force-kill)
@@ -86,6 +88,7 @@ class LibraryViewModel: ObservableObject {
     func startAddTorrent(magnet: String) async {
         addState = .loading
         addErrorMessage = nil
+        addProblem = nil
         do {
             let (id, info) = try await APIService.shared.addMagnetForInspection(magnet: magnet)
             pendingTorrentId = id
@@ -94,9 +97,11 @@ class LibraryViewModel: ObservableObject {
         } catch let error as APIError {
             addState = .error
             addErrorMessage = friendlyMessage(for: error, context: .addMagnet)
+            addProblem = Problem(error)
         } catch {
             addState = .error
             addErrorMessage = error.localizedDescription
+            addProblem = Problem(error)
         }
     }
 
@@ -244,6 +249,7 @@ class LibraryViewModel: ObservableObject {
             // so Infuse detects a change and rescans, picking up the real item.
             Task.detached { await APIService.shared.addDummyAndDelete() }
         } catch {
+            addProblem = Problem(error)
             addState = .error
         }
     }
