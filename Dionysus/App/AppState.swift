@@ -32,7 +32,7 @@ final class AppState: ObservableObject {
     @Published var side: Route?
     @Published var sideFrame: CGRect?
     /// Sources open as a panel that grows out of the button you pressed.
-    struct SourcesRequest: Identifiable { let id = UUID(); let item: MediaItem; let season: Int?; let episode: Int?; let from: CGRect; let onGot: () -> Void; var fromCard = false }
+    struct SourcesRequest: Identifiable { let id = UUID(); let item: MediaItem; let season: Int?; let episode: Int?; let from: CGRect; let onGot: () -> Void; var fromCard = false; var fromWine = false }
     /// Where to watch grows out of its round button the same way.
     struct ProvidersRequest: Identifiable { let id = UUID(); let providers: WatchProviderCountryResult?; let from: CGRect }
     @Published var whereToWatch: ProvidersRequest?

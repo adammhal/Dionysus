@@ -1,59 +1,122 @@
 import SwiftUI
 
-/// Real-Debrid files. Filter, swipe left to delete, tap for the file and its health check.
+/// Real-Debrid files, as a house: On stage (downloading) and In the house (ready). Tap for the file and its health check.
 struct LibraryScreen: View {
     @EnvironmentObject var state: AppState
     @StateObject private var vm = DebridFilesViewModel()
     @StateObject private var local = LocalLibrary.shared
-    @State private var tick = 0
     @State private var selected: RealDebridTorrent?
+    @State private var kind = 0
+    @Environment(\.horizontalSizeClass) private var size
+
+    private func live(_ t: RealDebridTorrent) -> Bool { t.status != "downloaded" }
+    private var shown: [RealDebridTorrent] {
+        vm.torrents.filter { t in
+            kind == 0 || (kind == 2) == TitleMatcher.parse(t.filename).isShow
+        }
+    }
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: size == .regular ? 6 : 3) }
 
     var body: some View {
         NavigationStack(path: $state.libraryPath) {
-            List {
-                Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text("Library").font(.system(size: 32, weight: .bold)).tracking(-0.5)
                         Spacer()
-                        Text("\(vm.torrents.count)").font(.system(size: 15, weight: .semibold)).monospacedDigit().contentTransition(.numericText())
-                            .padding(.horizontal, 11).frame(minHeight: 30).background(Color.white.opacity(0.08), in: Capsule())
+                        Picker("Kind", selection: $kind) { Text("All").tag(0); Text("Movies").tag(1); Text("Shows").tag(2) }
+                            .pickerStyle(.segmented).frame(width: 196)
                     }
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden).padding(.top, 8)
+                    .padding(.top, 8).padding(.bottom, 14)
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3)
                         TextField("Filter", text: $vm.searchText).textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
-                    .padding(.horizontal, 12).frame(height: 40).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                }
-                if vm.isLoading && vm.torrents.isEmpty {
-                    ForEach(0..<6, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)).frame(height: 63).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .padding(.horizontal, 12).frame(height: 38).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.bottom, 20)
+                    if vm.isLoading && vm.torrents.isEmpty {
+                        LazyVGrid(columns: columns, spacing: 14) {
+                            ForEach(0..<9, id: \.self) { _ in RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)).aspectRatio(2 / 3, contentMode: .fit) }
+                        }
+                    }
+                    let onStage = shown.filter(live), house = shown.filter { !live($0) }
+                    if !onStage.isEmpty {
+                        header("On stage", dot: Theme.wine)
+                        grid(onStage).padding(.bottom, 22)
+                    }
+                    if !house.isEmpty {
+                        header("In the house · \(house.count)")
+                        grid(house)
                     }
                 }
-                ForEach(vm.torrents) { t in
-                    Button { selected = t } label: { LibraryRow(torrent: t) }.buttonStyle(.plain)
-                        .listRowBackground(Theme.page).listRowSeparatorTint(Theme.hair)
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { Task { await vm.deleteTorrent(id: t.id) } } label: { Image(systemName: "trash.fill") }
-                        }
-                        .onAppear { tick += 1 }
-                }
+                .padding(.horizontal, size == .regular ? 32 : 18)
+                .padding(.bottom, 120)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
+            .background(alignment: .topLeading) { StagePool(strength: 0.5).frame(width: 360, height: 220).offset(x: -80, y: -40) }
             .background(Theme.page)
-            .contentMargins(.bottom, 110, for: .scrollContent)
+            .scrollIndicators(.hidden)
             .foldsChrome(state)
             .refreshable { await vm.loadAllTorrents(forceRefresh: true) }
-            .sensoryFeedback(.impact(weight: .light, intensity: 0.5), trigger: tick)
             .toolbar(.hidden, for: .navigationBar)
+            .animation(Theme.standard, value: kind)
         }
         .sheet(item: $selected) { t in LibraryFileSheet(torrent: t) { Task { await vm.deleteTorrent(id: t.id) }; selected = nil } }
         // shows the cached list at once, then refreshes it every time you come to Library
         .task { await vm.loadAllTorrents(forceRefresh: !vm.torrents.isEmpty) }
         .onChange(of: state.tab) { _, t in if t == .library { Task { await vm.loadAllTorrents(forceRefresh: true) } } }
         .onChange(of: state.libraryPulse) { _, _ in Task { await vm.loadAllTorrents(forceRefresh: true) } }
+        .sensoryFeedback(.selection, trigger: kind)
+    }
+
+    private func header(_ text: String, dot: Color? = nil) -> some View {
+        HStack(spacing: 8) {
+            if let dot { Circle().fill(dot).frame(width: 7, height: 7) }
+            Text(text.uppercased()).font(.system(size: 12, weight: .semibold)).tracking(1).foregroundStyle(Theme.ink3)
+        }
+        .padding(.bottom, 10)
+    }
+
+    private func grid(_ items: [RealDebridTorrent]) -> some View {
+        LazyVGrid(columns: columns, spacing: 14) {
+            ForEach(items) { t in
+                Button { selected = t } label: { LibraryPoster(torrent: t) }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(role: .destructive) { Task { await vm.deleteTorrent(id: t.id) } } label: { Label("Delete", systemImage: "trash") }
+                    }
+            }
+        }
+    }
+}
+
+/// A file in the house: its poster (matched by name), a tungsten ring while it downloads, a red cross if it failed.
+struct LibraryPoster: View {
+    let torrent: RealDebridTorrent
+    @State private var match: MediaItem?
+    private var downloading: Bool { ["downloading", "queued", "magnet_conversion", "compressing", "uploading"].contains(torrent.status) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Color.clear.aspectRatio(2 / 3, contentMode: .fit)
+                .overlay {
+                    CachedAsyncImage(url: tmdbURL(match?.posterPath, "w342")) { p in
+                        if let img = p.image { img.resizable().scaledToFill() } else {
+                            Theme.tile.overlay(GrapeMark(color: Theme.ink.opacity(0.1)).padding(24))
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .bottomTrailing) {
+                    if torrent.isFailed {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white).frame(width: 24, height: 24).background(Theme.danger, in: Circle()).padding(6)
+                    } else if downloading {
+                        ProgressRing(progress: (torrent.progress ?? 0) / 100).frame(width: 28, height: 28).padding(6)
+                    }
+                }
+            Text(match?.title ?? TitleMatcher.parse(torrent.filename).title)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink2).lineLimit(1)
+        }
+        .contentShape(Rectangle())
+        .task(id: torrent.id) { match = await TitleMatcher.shared.match(torrent.filename) }
     }
 }
 
@@ -95,7 +158,7 @@ struct ProgressRing: View {
     var body: some View {
         ZStack {
             Circle().fill(.black.opacity(0.6))
-            Circle().trim(from: 0, to: max(0.03, progress)).stroke(Theme.wine, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90)).padding(2)
+            Circle().trim(from: 0, to: max(0.03, progress)).stroke(Theme.lamp, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90)).padding(2)
         }
     }
 }

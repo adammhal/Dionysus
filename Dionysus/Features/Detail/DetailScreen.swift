@@ -34,7 +34,7 @@ struct DetailScreen: View {
                     ArtFill(url: tmdbURL(item.backdropPath, size == .regular ? "original" : "w1280"), height: artHeight)
                     .offset(y: offset < 0 ? offset * 0.5 : 0)
                     // ui-taste: art-scrim (Infuse detail)
-                    LinearGradient(stops: [.init(color: Theme.page.opacity(0.4), location: 0), .init(color: .clear, location: 0.2), .init(color: .clear, location: 0.42), .init(color: Theme.page, location: 1)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(stops: [.init(color: Theme.page.opacity(0.5), location: 0), .init(color: .clear, location: 0.2), .init(color: .clear, location: 0.42), .init(color: Theme.page, location: 1)], startPoint: .top, endPoint: .bottom)
                     if size == .regular {
                         // Infuse on iPad: the info sits on the art. Logo and actions on the left, the story and facts on the right.
                         HStack(alignment: .bottom, spacing: 40) {
@@ -48,6 +48,8 @@ struct DetailScreen: View {
                         }
                         .padding(.horizontal, 48).padding(.bottom, 40)
                     } else {
+                        // the logo stands in the one pool of light
+                        StagePool(strength: 0.8).frame(width: 340, height: 170).offset(x: -40, y: -100)
                         LogoImage(item: item, maxWidth: 260, maxHeight: 100, alignment: .leading)
                             .padding(.horizontal, 20).padding(.bottom, 150)
                     }
@@ -87,7 +89,7 @@ struct DetailScreen: View {
 
     private var actions: some View {
         HStack(spacing: 10) {
-            SourcesLauncher(item: item)
+            SourcesLauncher(item: item, wine: true)
             if trakt.isAuthenticated {
                 Button { Task { await discover.toggleWatchlist(item) } } label: {
                     Image(systemName: discover.inWatchlist(item) ? "bookmark.fill" : "bookmark")
@@ -157,9 +159,9 @@ struct DetailScreen: View {
                             }
                     }
                 }
-                .padding(.horizontal, 20).scrollTargetLayout()
+                .padding(.horizontal, 20).padding(.top, 4).scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden).padding(.horizontal, -20)
+            .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden).environment(\.stageFocusInset, 20).padding(.horizontal, -20)
             .onScrollGeometryChange(for: Int.self) { Int(max(0, $0.contentOffset.x) / 272) } action: { _, n in epPosition = n }
             .sensoryFeedback(.selection, trigger: epPosition)
         }
@@ -187,15 +189,32 @@ struct DetailScreen: View {
 }
 
 /// The system segmented control (Liquid Glass on iOS 26), used for seasons too.
+/// Seasons as a row of names; the chosen one is lit from below like a footlight.
 struct SeasonPicker: View {
     let seasons: [Int]
     @Binding var selection: Int
+    @Namespace private var lamp
     var body: some View {
-        Picker("Season", selection: $selection) {
-            ForEach(seasons, id: \.self) { Text("\($0)").tag($0) }
+        ScrollView(.horizontal) {
+            HStack(spacing: 22) {
+                ForEach(seasons, id: \.self) { s in
+                    Button { withAnimation(Theme.morph) { selection = s } } label: {
+                        Text(s == 0 ? "Specials" : "Season \(s)")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(s == selection ? Theme.ink : Theme.ink3)
+                            .padding(.bottom, 11)
+                            .overlay(alignment: .bottom) {
+                                if s == selection { Footlight().padding(.horizontal, -6).matchedGeometryEffect(id: "lamp", in: lamp) }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 20)
         }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: seasons.count > 5 ? .infinity : CGFloat(seasons.count) * 56)
+        .scrollIndicators(.hidden)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }
+        .padding(.horizontal, -20)
         .sensoryFeedback(.selection, trigger: selection)
     }
 }
@@ -249,6 +268,7 @@ struct EpisodeCard: View {
                 }
                 .frame(width: 260, height: 146).clipShape(RoundedRectangle(cornerRadius: 15))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+                .stageFocus()
                 Text(ep.name).font(.system(size: 15, weight: .medium)).lineLimit(1).frame(width: 260, alignment: .leading)
             }
         }

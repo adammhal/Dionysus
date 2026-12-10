@@ -31,19 +31,23 @@ struct HomeView: View {
                 state.run(text)
             }
             .buttonStyle(.plain)
+            .handGestureShortcut(.primaryAction)
             .disabled(state.thinking)
             .accessibilityLabel("Ask Dionysus")
 
-            heardChip.frame(height: 30)
+            heardChip
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
-        .background(Theme.page)
+        .background {
+            ZStack { Color.black; StagePool(strength: 0.9).frame(width: 250, height: 170) }.ignoresSafeArea()
+        }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                GrapeMark().frame(width: 22, height: 22).accessibilityLabel("Dionysus")
+                GrapeMark(color: Theme.lamp).frame(width: 20, height: 20).accessibilityLabel("Dionysus")
             }
         }
+        .task { await LibraryStore.shared.refresh() }
         .animation(Theme.morph, value: state.thinking)
         .animation(Theme.standard, value: state.heard)
         .animation(Theme.standard, value: state.missed)
@@ -53,24 +57,26 @@ struct HomeView: View {
         }
     }
 
-    /// The last thing heard, as a capsule. Red cross when nothing matched; tap to see it again.
+    /// The library, one tap away. When nothing matched, what was heard shows above it with a red cross.
     @ViewBuilder private var heardChip: some View {
-        if let heard = state.heard {
-            Button {
-                if !state.missed { state.path = [.results(heard)] }
-            } label: {
-                HStack(spacing: 5) {
-                    if state.missed {
-                        Image(systemName: "xmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(Theme.danger)
-                    }
-                    Text(heard.capitalized).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+        VStack(spacing: 4) {
+            if state.missed, let heard = state.heard {
+                HStack(spacing: 4) {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(Theme.danger)
+                    Text(heard.capitalized).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ink2).lineLimit(1)
                 }
-                .padding(.horizontal, 12).frame(height: 28)
+                .transition(.opacity)
+            }
+            NavigationLink(value: WatchRoute.library) {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.stack.fill").font(.system(size: 11, weight: .semibold))
+                    Text("Library").font(.system(size: 13, weight: .semibold))
+                }
+                .padding(.horizontal, 14).frame(height: 30)
                 .foregroundStyle(Theme.ink)
                 .glassEffect(.regular, in: Capsule())
             }
             .buttonStyle(.plain)
-            .transition(.scale(scale: 0.8).combined(with: .opacity))
         }
     }
 }

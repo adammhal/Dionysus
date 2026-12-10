@@ -14,6 +14,8 @@ struct DionysusWatchApp: App {
                         case .results(let q): ResultsView(query: q)
                         case .show(let item): ShowView(item: item)
                         case .sources(let pick): SourcesView(pick: pick)
+                        case .library: LibraryView()
+                        case .episodes(let item, let season, let count): EpisodeView(item: item, season: season, count: count)
                         }
                     }
             }

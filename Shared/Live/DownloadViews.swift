@@ -73,7 +73,7 @@ struct LiveBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.12))
                 Capsule()
-                    .fill(LinearGradient(colors: [Theme.wine, Theme.grape, Theme.ivy], startPoint: .leading, endPoint: .trailing))
+                    .fill(LinearGradient(colors: [Theme.wine, Theme.lamp], startPoint: .leading, endPoint: .trailing))
                     .mask(alignment: .leading) { Capsule().frame(width: g.size.width * p) }
             }
         }
@@ -131,9 +131,9 @@ struct StageDots: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(0..<4, id: \.self) { i in
-                if i > 0 { Rectangle().fill(i <= stage ? (stage == 3 ? Theme.ivy : Theme.wine) : Color.white.opacity(0.18)).frame(width: 9, height: 2) }
+                if i > 0 { Rectangle().fill(i <= stage ? (stage == 3 ? Theme.ivy : Theme.lamp) : Color.white.opacity(0.18)).frame(width: 9, height: 2) }
                 Circle()
-                    .fill(stage == -1 ? Theme.danger.opacity(i == 0 ? 1 : 0.25) : i <= stage ? (stage == 3 ? Theme.ivy : Theme.wine) : Color.white.opacity(0.18))
+                    .fill(stage == -1 ? Theme.danger.opacity(i == 0 ? 1 : 0.25) : i <= stage ? (stage == 3 ? Theme.ivy : Theme.lamp) : Color.white.opacity(0.18))
                     .frame(width: i == max(stage, 0) ? 8 : 6, height: i == max(stage, 0) ? 8 : 6)
             }
         }
@@ -160,9 +160,9 @@ struct RingGrape: View {
         ZStack {
             Circle().stroke(Color.white.opacity(0.16), lineWidth: 2.5)
             Circle().trim(from: 0, to: state.done ? 1 : max(0.04, state.progress))
-                .stroke(state.done ? Theme.ivy : state.failed ? Theme.danger : Theme.wine, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .stroke(state.done ? Theme.ivy : state.failed ? Theme.danger : Theme.lamp, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            GrapeMark(color: state.done ? Theme.ivy : Theme.grape).padding(size * 0.22)
+            GrapeMark(color: state.done ? Theme.ivy : Theme.lamp).padding(size * 0.22)
         }
         .frame(width: size, height: size)
     }

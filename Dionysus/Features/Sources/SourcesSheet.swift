@@ -7,13 +7,15 @@ struct SourcesLauncher: View {
     var season: Int? = nil
     var episode: Int? = nil
     var compact = false
+    /// Theatre: on a title's page Sources is the one wine element.
+    var wine = false
     @State private var frame: CGRect = .zero
     @State private var got = false
     @State private var taps = 0
     var body: some View {
         Button {
             taps += 1
-            state.sources = .init(item: item, season: season, episode: episode, from: frame, onGot: { got = true })
+            state.sources = .init(item: item, season: season, episode: episode, from: frame, onGot: { got = true }, fromWine: wine)
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: got ? "checkmark" : "bolt.fill").contentTransition(.symbolEffect(.replace))
@@ -21,7 +23,7 @@ struct SourcesLauncher: View {
             }
             .frame(maxWidth: compact ? nil : .infinity)
         }
-        .buttonStyle(PrimaryCapsuleStyle())
+        .buttonStyle(PrimaryCapsuleStyle(wine: wine))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
         .opacity(state.sources?.from == frame && frame != .zero ? 0 : 1)
         .sensoryFeedback(.impact(weight: .medium), trigger: taps)
@@ -42,7 +44,8 @@ struct GrowPanel<Content: View>: View {
     @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
     @State private var open = false
     @State private var contentIn = false
-    @State private var drag: CGFloat = 0
+    /// The pull-down, kept out of this view's body so dragging redraws only the offset, not the list.
+    @State private var pull = PanelPull()
 
     var body: some View {
         GeometryReader { geo in
@@ -61,7 +64,7 @@ struct GrowPanel<Content: View>: View {
             }()
             let r = open ? to : f
             ZStack(alignment: .topLeading) {
-                Color.black.opacity(open ? 0.5 * (1 - min(drag, 300) / 300) : 0).ignoresSafeArea().onTapGesture(perform: dismiss)
+                PanelDimmer(pull: pull, open: open).onTapGesture(perform: dismiss)
                 ZStack(alignment: .top) {
                     RoundedRectangle(cornerRadius: open ? 26 : fromRadius).fill(open ? Theme.raised : fromColor)
                         .overlay(RoundedRectangle(cornerRadius: open ? 26 : fromRadius).strokeBorder(open ? Theme.hair : .clear))
@@ -69,8 +72,9 @@ struct GrowPanel<Content: View>: View {
                         VStack(spacing: 0) {
                             Capsule().fill(Theme.ink3).frame(width: 38, height: 5).padding(.top, 8).padding(.bottom, 2)
                                 .frame(maxWidth: .infinity).contentShape(Rectangle())
-                                .gesture(DragGesture().onChanged { drag = max(0, $0.translation.height) }.onEnded { v in
-                                    if v.translation.height > 110 || v.predictedEndTranslation.height > 300 { dismiss() } else { withAnimation(Theme.standard) { drag = 0 } }
+                                // global space: the grabber moves with the panel, so local translation would feed back on itself
+                                .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global).onChanged { pull.y = max(0, $0.translation.height) }.onEnded { v in
+                                    if v.translation.height > 110 || v.predictedEndTranslation.height > 300 { dismiss() } else { withAnimation(Theme.standard) { pull.y = 0 } }
                                 })
                             content(dismiss)
                         }
@@ -79,7 +83,8 @@ struct GrowPanel<Content: View>: View {
                     } else if !open, let fromLabel { fromLabel }
                 }
                 .frame(width: r.width, height: r.height)
-                .offset(x: r.minX, y: r.minY + drag)
+                .offset(x: r.minX, y: r.minY)
+                .modifier(PullOffset(pull: pull))
             }
         }
         .ignoresSafeArea()
@@ -91,7 +96,24 @@ struct GrowPanel<Content: View>: View {
     }
     private func dismiss() {
         withAnimation(.easeOut(duration: 0.12)) { contentIn = false }
-        withAnimation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.46).delay(0.06)) { open = false; drag = 0 } completion: { close() }
+        withAnimation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.46).delay(0.06)) { open = false; pull.y = 0 } completion: { close() }
+    }
+}
+
+@Observable final class PanelPull { var y: CGFloat = 0 }
+
+/// Moves the panel with the finger. Only this modifier reads the drag, so the content is not rebuilt per frame.
+private struct PullOffset: ViewModifier {
+    let pull: PanelPull
+    func body(content: Content) -> some View { content.offset(y: pull.y) }
+}
+
+/// The dark behind the panel; it lifts as the panel is pulled down.
+private struct PanelDimmer: View {
+    let pull: PanelPull
+    let open: Bool
+    var body: some View {
+        Color.black.opacity(open ? 0.5 * (1 - min(pull.y, 300) / 300) : 0).ignoresSafeArea()
     }
 }
 
@@ -101,9 +123,9 @@ struct SourcesPanel: View {
     let request: AppState.SourcesRequest
     var body: some View {
         GrowPanel(from: request.from,
-                  fromColor: request.fromCard ? Theme.tile : Color(white: 0.96),
+                  fromColor: request.fromCard ? Theme.tile : request.fromWine ? Theme.wine : Color(white: 0.96),
                   fromRadius: request.fromCard ? 15 : request.from.height / 2,
-                  fromLabel: request.fromCard ? nil : AnyView(HStack(spacing: 7) { Image(systemName: "bolt.fill"); Text("Sources") }.font(.system(size: 17, weight: .semibold)).foregroundStyle(.black).frame(maxHeight: .infinity)),
+                  fromLabel: request.fromCard ? nil : AnyView(HStack(spacing: 7) { Image(systemName: "bolt.fill"); Text("Sources") }.font(.system(size: 17, weight: .semibold)).foregroundStyle(request.fromWine ? .white : .black).frame(maxHeight: .infinity)),
                   close: { state.sources = nil }) { close in
             SourcesSheet(item: request.item, season: request.season, episode: request.episode, onGot: request.onGot, onClose: close)
         }
@@ -175,7 +197,7 @@ struct SourcesSheet: View {
                 .padding(40).frame(maxHeight: .infinity)
             } else { list }
         }
-        .background(Theme.raised)
+        .background { ZStack(alignment: .top) { Theme.raised; StagePool(strength: 0.55).frame(width: 320, height: 170).offset(y: -84) }.clipped() }  // a faint lamp over the panel
         .task { await load(force: false) }
         .sheet(item: $inspecting, onDismiss: { if !confirmedInspect { Task { await vm.cancelPendingTorrent() } }; confirmedInspect = false }) { t in inspection(t) }
     }
@@ -294,6 +316,7 @@ struct SourcesSheet: View {
             }
         }
         .padding(.horizontal, 8)
+        .background { SourceRowLight(phase: phases[t.id] ?? .idle).clipShape(RoundedRectangle(cornerRadius: 12)) }
         .background(open ? Color.white.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 12))
         .opacity(openID == nil || open ? 1 : 0.4)
         .contentShape(Rectangle())

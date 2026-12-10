@@ -7,6 +7,7 @@ struct RootView: View {
     @State private var markDocked = false
     @State private var splashFading = false
     @State private var lettersIn = false
+    @State private var stageUp = false
     @State private var query = ""
     @Environment(\.horizontalSizeClass) private var outerSize
     #if DEBUG
@@ -40,7 +41,7 @@ struct RootView: View {
                 }
                 .animation(Theme.morph, value: state.side?.source)
                 .onChange(of: wide) { _, w in if !w { state.side = nil } }
-                .tint(Theme.wine)
+                .tint(Theme.lamp)  // Theatre: focus is light; the selected tab is lit
                 .sensoryFeedback(.selection, trigger: state.tab)
                 .sensoryFeedback(.success, trigger: state.libraryPulse)
 
@@ -53,9 +54,12 @@ struct RootView: View {
         .ignoresSafeArea()
         .overlay { PanelHost() }
         .task {
-            // 1. the grape and its ivy draw in, centred. 2. the grape moves to the top left over the splash.
-            // 3. the splash fades and Home shows. 4. the name slides out from under the grape.
-            try? await Task.sleep(for: .milliseconds(1100))
+            // 1. the grape (matching the launch screen) steps down and the lit mask comes up behind it.
+            // 2. the grape moves to the top left over the splash. 3. the splash fades and Home shows.
+            // 4. the name slides out from under the grape.
+            try? await Task.sleep(for: .milliseconds(120))
+            withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.6)) { stageUp = true }
+            try? await Task.sleep(for: .milliseconds(1080))
             withAnimation(.timingCurve(0.4, 0, 0.1, 1, duration: 0.64)) { markDocked = true }
             try? await Task.sleep(for: .milliseconds(680))
             withAnimation(.easeOut(duration: 0.38)) { splashFading = true }
@@ -64,12 +68,14 @@ struct RootView: View {
             lettersIn = true
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-settings") { state.tab = .settings }
+            if ProcessInfo.processInfo.arguments.contains("-library") { state.tab = .library }
+            if ProcessInfo.processInfo.arguments.contains("-search") { state.tab = .search }
             #endif
         }
     }
 
     /// Where the brand mark sits: 20 pt in, just under the status bar.
-    private func dockPoint(_ geo: GeometryProxy) -> CGPoint { CGPoint(x: 20 + 15, y: topInset + 4 + 15) }
+    private func dockPoint(_ geo: GeometryProxy) -> CGPoint { CGPoint(x: 20 + 10, y: topInset + 4 + 10) }
     /// The window's top safe area (the reader ignores the safe area, so read it from the window).
     private var topInset: CGFloat { (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 59 }
 
@@ -93,39 +99,24 @@ struct RootView: View {
         return ZStack {
             Color(red: 10 / 255, green: 4 / 255, blue: 8 / 255).ignoresSafeArea()
                 .opacity(splashFading ? 0 : 1)
-            IvyTendril().frame(width: 300, height: 360).position(center)
-                .opacity(markDocked ? 0 : 1).animation(.easeOut(duration: 0.25), value: markDocked)
+            // the stage: the lit satyr mask (Roman, public domain, Art Institute of Chicago) in one pool of light
+            let maskAt = CGPoint(x: center.x, y: geo.size.height * 0.42)
+            StagePool(strength: 0.6).frame(width: 460, height: 460).position(maskAt)
+                .opacity(stageUp && !markDocked ? 1 : 0)
+            Image("stage-mask").resizable().scaledToFit().frame(width: min(geo.size.width * 0.84, 360))
+                .mask(EllipticalGradient(colors: [.black, .black, .clear], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5))
+                .position(maskAt)
+                .opacity(stageUp ? (markDocked ? 0 : 1) : 0).scaleEffect(stageUp ? 1 : 1.04)
+                .animation(.easeOut(duration: markDocked ? 0.3 : 0.6), value: markDocked)
             // once docked, the brand's own grape takes over at the same spot, so this one leaves with the splash
+            let rest = CGPoint(x: center.x, y: geo.size.height - 190)
             GrapeMark().frame(width: 112, height: 112)
+                .overlay(GrapeMark(color: Theme.lamp).opacity(stageUp ? 1 : 0))  // the launch grape warms to stage light as it steps down
                 .opacity(splashFading ? 0 : 1)
-                .scaleEffect(markDocked ? 30 / 112 : 1)
-                .position(markDocked ? dock : center)
+                .scaleEffect(markDocked ? 20 / 112 : stageUp ? 44 / 112 : 1)
+                .position(markDocked ? dock : stageUp ? rest : center)
         }
         .allowsHitTesting(!splashFading)
-    }
-}
-
-/// An ivy tendril that draws in on the splash.
-struct IvyTendril: View {
-    @State private var drawn = false
-    var body: some View {
-        ZStack {
-            Path { p in
-                p.move(to: CGPoint(x: 20, y: 340))
-                p.addCurve(to: CGPoint(x: 130, y: 220), control1: CGPoint(x: 80, y: 300), control2: CGPoint(x: 70, y: 240))
-                p.addCurve(to: CGPoint(x: 250, y: 90), control1: CGPoint(x: 230, y: 180), control2: CGPoint(x: 270, y: 140))
-                p.addCurve(to: CGPoint(x: 180, y: 20), control1: CGPoint(x: 240, y: 40), control2: CGPoint(x: 200, y: 20))
-            }
-            .trim(from: 0, to: drawn ? 1 : 0)
-            .stroke(Color(red: 63 / 255, green: 143 / 255, blue: 52 / 255), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            ForEach(Array([CGPoint(x: 70, y: 275), CGPoint(x: 205, y: 165), CGPoint(x: 252, y: 70)].enumerated()), id: \.offset) { i, pt in
-                Ellipse().fill(Color(red: 63 / 255, green: 143 / 255, blue: 52 / 255)).frame(width: 18, height: 10)
-                    .rotationEffect(.degrees(Double(-30 + i * 40))).position(pt)
-                    .scaleEffect(drawn ? 1 : 0.3).opacity(drawn ? 1 : 0)
-                    .animation(Theme.enter.delay(0.35 + Double(i) * 0.14), value: drawn)
-            }
-        }
-        .onAppear { withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.7).delay(0.15)) { drawn = true } }
     }
 }
 
@@ -199,10 +190,10 @@ struct BrandView: View {
     private var visible: Bool { !splash && state.tab == .home && !state.homeScrolled && state.homePath.isEmpty }
     var body: some View {
         HStack(spacing: 8) {
-            GrapeMark().frame(width: 30, height: 30)
-            HStack(spacing: 0) {
-                ForEach(Array("Dionysus".enumerated()), id: \.offset) { i, ch in
-                    Text(String(ch)).font(.brand)
+            GrapeMark(color: Theme.lamp).frame(width: 20, height: 20)
+            HStack(spacing: 4.4) {
+                ForEach(Array("DIONYSUS".enumerated()), id: \.offset) { i, ch in
+                    Text(String(ch)).font(.brand).foregroundStyle(Theme.ink.opacity(0.92))
                         .offset(x: lettersIn ? 0 : -CGFloat(i * 12 + 18))
                         .opacity(lettersIn ? 1 : 0)
                         .animation(.timingCurve(0.2, 0, 0, 1, duration: 0.52).delay(Double(i) * 0.045), value: lettersIn)

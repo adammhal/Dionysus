@@ -20,6 +20,8 @@ enum WatchRoute: Hashable {
     case results(String)
     case show(MediaItem)
     case sources(SourcePick)
+    case library
+    case episodes(MediaItem, season: Int, count: Int?)
 }
 
 /// One assistant session: a spoken command in, a stack of screens out.
@@ -33,7 +35,12 @@ final class WatchState {
     var results: [String: [MediaItem]] = [:]
     var missed = false
 
+    /// The full Smart Get for the screen that is opening; SourcesView awaits it instead of searching again.
+    private(set) var pending: (pick: SourcePick, task: Task<SmartGetResult?, Never>)?
+
     /// Runs a spoken or typed command. Siri calls this too.
+    /// The server understands the words (arcs too: "Steel Ball Run" is JoJo season 6); the poster shows in
+    /// about 0.2 s while the sources and the pick finish behind it.
     func run(_ text: String, forceAdd: Bool = false) {
         let cmd = VoiceCommand(parsing: text, forceAdd: forceAdd)
         guard !cmd.title.isEmpty else { return }
@@ -41,26 +48,54 @@ final class WatchState {
         thinking = true
         missed = false
         path = []
+        pending = nil
+        let full = Task { await SmartGet.get(said: text, cmd) }
         Task {
-            let found = (try? await APIService.shared.searchAll(query: cmd.title)) ?? []
-            let ranked = rank(found, for: cmd)
-            results[cmd.title] = ranked
-            thinking = false
-            guard let top = ranked.first else { missed = true; Haptic.fail(); return }
-            Haptic.tap()
-            if confident(top, cmd, ranked) {
-                path = route(top, cmd)
-            } else {
-                path = [.results(cmd.title)]
+            if let r = await SmartGet.resolve(said: text, cmd) {
+                // the art first, so the next screen opens with it
+                ImageStore.shared.prefetch(WatchArt.poster(r.item), WatchArt.backdrop(r.item))
+                thinking = false
+                Haptic.tap()
+                if r.needsSeason { full.cancel(); path = [.show(r.item)]; return }
+                let pick = SourcePick(item: r.item, season: r.season, episode: r.episode, wholeSeries: r.wholeSeries)
+                pending = (pick, full)
+                // a season but no episode: ask with the Crown, the whole season first (already loading)
+                if let season = r.season, r.episode == nil, !r.wholeSeries {
+                    path = [.episodes(r.item, season: season, count: r.episodeCount)]
+                } else {
+                    path = [.sources(pick)]
+                }
+                return
             }
+            full.cancel()
+            await runLocally(cmd)
         }
+    }
+
+    /// The old way, when the server cannot place the words: search TMDB here and rank.
+    private func runLocally(_ cmd: VoiceCommand) async {
+        let found = (try? await APIService.shared.searchAll(query: cmd.title)) ?? []
+        let ranked = rank(found, for: cmd)
+        results[cmd.title] = ranked
+        thinking = false
+        guard let top = ranked.first else { missed = true; Haptic.fail(); return }
+        Haptic.tap()
+        path = confident(top, cmd, ranked) ? route(top, cmd) : [.results(cmd.title)]
+    }
+
+    /// Takes the prefetched Smart Get for this screen, once.
+    func takePending(for pick: SourcePick) -> Task<SmartGetResult?, Never>? {
+        guard let p = pending, p.pick == pick else { return nil }
+        pending = nil
+        return p.task
     }
 
     /// The screens a confident match opens straight into.
     func route(_ item: MediaItem, _ cmd: VoiceCommand) -> [WatchRoute] {
         guard item.isShow else { return [.sources(SourcePick(item: item))] }
+        if let season = cmd.season, cmd.episode == nil, !cmd.wholeSeries { return [.episodes(item, season: season, count: nil)] }
         if cmd.season != nil || cmd.wholeSeries {
-            return [.show(item), .sources(SourcePick(item: item, season: cmd.season, episode: cmd.episode, wholeSeries: cmd.wholeSeries))]
+            return [.sources(SourcePick(item: item, season: cmd.season, episode: cmd.episode, wholeSeries: cmd.wholeSeries))]
         }
         return [.show(item)]
     }

@@ -6,6 +6,7 @@ struct HomeScreen: View {
     @State private var livePreview: MediaItem?
     @StateObject private var trakt = TraktDiscover.shared
     @StateObject private var local = LocalLibrary.shared
+    @StateObject private var stage = OnStageModel()
     @Namespace private var ns
     @State private var heroIndex = 0
     @Environment(\.horizontalSizeClass) private var size
@@ -19,6 +20,12 @@ struct HomeScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     hero
+                    if !stage.playing.isEmpty {
+                        VStack(spacing: 8) { ForEach(stage.playing) { OnStageCard(torrent: $0) } }
+                            .padding(.horizontal, size == .regular ? 32 : 18)
+                            .padding(.top, -8)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                     if !trakt.upNext.isEmpty {
                         Shelf(title: "Up next", pitch: 310) { ForEach(trakt.upNext) { UpNextCard(up: $0, ns: ns) } }
                     }
@@ -36,11 +43,12 @@ struct HomeScreen: View {
                         ForEach(Array((vm.trendingMovies + vm.trendingShows).prefix(10).enumerated()), id: \.element.key) { i, item in
                             RouteLink(Route(item: item, source: "top-\(item.key)")) {
                                 HStack(alignment: .bottom, spacing: -14) {
-                                    Text("\(i + 1)").font(.system(size: 112, weight: .heavy)).tracking(-6).foregroundStyle(Theme.ink.opacity(0.16))
+                                    Text("\(i + 1)").font(.system(size: 112, weight: .thin)).tracking(-6).foregroundStyle(Theme.lamp.opacity(0.34))
                                         .frame(height: 100, alignment: .bottom)
                                     CachedAsyncImage(url: tmdbURL(item.posterPath, "w342")) { p in if let img = p.image { img.resizable().aspectRatio(contentMode: .fill) } else { Theme.tile } }
                                         .frame(width: 116, height: 174).clipShape(RoundedRectangle(cornerRadius: 8))
                                         .matchedTransitionSource(id: "top-\(item.key)", in: ns)
+                                        .stageFocus()
                                 }
                             }
                             .buttonStyle(.plain).recordsFrame("top-\(item.key)", in: state, item: item)
@@ -75,6 +83,8 @@ struct HomeScreen: View {
             #endif
             await trakt.refresh()
         }
+        .task { await stage.follow() }
+        .onChange(of: state.libraryPulse) { _, _ in Task { await stage.refresh() } }
     }
 
     private var hero: some View {
@@ -85,8 +95,10 @@ struct HomeScreen: View {
                         RouteLink(Route(item: item, source: "hero-\(item.key)")) {
                             ZStack(alignment: .bottom) {
                                 ArtFill(url: tmdbURL(item.backdropPath, size == .regular ? "original" : "w1280"), height: heroHeight)
-                                // ui-taste: art-scrim (Apple TV hero)
-                                LinearGradient(stops: [.init(color: Theme.page.opacity(0.35), location: 0), .init(color: .clear, location: 0.22), .init(color: .clear, location: 0.5), .init(color: Theme.page.opacity(0.85), location: 0.8), .init(color: Theme.page, location: 1)], startPoint: .top, endPoint: .bottom)
+                                // ui-taste: art-scrim (Apple TV hero). Theatre: the house is dark, the logo sits in the one pool of light.
+                                LinearGradient(stops: [.init(color: Theme.page.opacity(0.55), location: 0), .init(color: .clear, location: 0.22), .init(color: .clear, location: 0.5), .init(color: Theme.page.opacity(0.85), location: 0.8), .init(color: Theme.page, location: 1)], startPoint: .top, endPoint: .bottom)
+                                EllipticalGradient(stops: [.init(color: .clear, location: 0), .init(color: Theme.page.opacity(0.2), location: 0.55), .init(color: Theme.page.opacity(0.7), location: 1)], center: UnitPoint(x: 0.5, y: 0.66), startRadiusFraction: 0, endRadiusFraction: 0.75)
+                                StagePool().frame(width: size == .regular ? 620 : 380, height: size == .regular ? 240 : 160).padding(.bottom, size == .regular ? 100 : 86)
                                 LogoImage(item: item, maxWidth: size == .regular ? 420 : 280, maxHeight: size == .regular ? 150 : 104).padding(.bottom, 116)
                             }
                             .matchedTransitionSource(id: "hero-\(item.key)", in: ns)
@@ -106,7 +118,7 @@ struct HomeScreen: View {
             .sensoryFeedback(.selection, trigger: heroIndex)
             HStack(spacing: 7) {
                 ForEach(0..<featured.count, id: \.self) { i in
-                    Capsule().fill(i == heroIndex ? Theme.ink : Theme.ink3).frame(width: i == heroIndex ? 18 : 6, height: 6)
+                    Capsule().fill(i == heroIndex ? Theme.lamp : Theme.ink3).frame(width: i == heroIndex ? 18 : 6, height: 6)
                 }
             }
             .animation(Theme.standard, value: heroIndex)

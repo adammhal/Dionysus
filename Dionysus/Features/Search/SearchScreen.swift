@@ -72,11 +72,14 @@ struct GenreTile: View {
     @State private var art: String?
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            ArtFill(url: tmdbURL(art, "w500"), height: 112)
-            Color.black.opacity(0.42)
+            ArtFill(url: tmdbURL(art, "w500"), height: 112).saturation(0.75)
+            Color.black.opacity(0.58)
             Text(genre.name).font(.system(size: 17, weight: .bold)).padding(14)
         }
-        .frame(height: 112).clipShape(RoundedRectangle(cornerRadius: 15))
+        .frame(height: 112)
+        // lit from one corner (an overlay, so it never changes the tile's size)
+        .overlay(alignment: .bottomLeading) { StagePool(strength: 0.9).frame(width: 240, height: 160).offset(x: -60, y: 50) }
+        .clipShape(RoundedRectangle(cornerRadius: 15))
         .task { if art == nil { art = (try? await APIService.shared.fetchDiscoverMedia(genreId: genre.id))?.first(where: { $0.backdropPath != nil })?.backdropPath } }
     }
 }

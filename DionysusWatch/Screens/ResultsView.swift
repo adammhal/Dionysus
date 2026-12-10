@@ -30,9 +30,7 @@ struct Poster: View {
     let path: String?
     var size = "w185"
     var body: some View {
-        AsyncImage(url: tmdbURL(path, size)) { img in
-            img.resizable().scaledToFill()
-        } placeholder: {
+        CachedImage(url: tmdbURL(path, size)) {
             Theme.tile.overlay(GrapeMark(color: Theme.ink.opacity(0.12)).padding(8))
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))

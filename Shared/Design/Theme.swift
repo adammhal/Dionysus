@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Dionysus look: near-black stage, wine for selection, ivy for done and ready, grape for the mark.
+/// Dionysus, Theatre: a dark house, warm ivory ink, wine for the action, ivy for yours, lamp (Stage.swift) for focus.
 enum Theme {
     static let page = Color(red: 1 / 255, green: 1 / 255, blue: 3 / 255)
     static let tile = Color(red: 11 / 255, green: 11 / 255, blue: 13 / 255)
     static let raised = Color(red: 17 / 255, green: 17 / 255, blue: 19 / 255)
-    static let ink = Color(red: 242 / 255, green: 242 / 255, blue: 243 / 255)
+    static let ink = Color(red: 244 / 255, green: 239 / 255, blue: 230 / 255)
     static let ink2 = ink.opacity(0.62)
     static let ink3 = ink.opacity(0.40)
     static let hair = Color.white.opacity(0.08)
@@ -38,5 +38,5 @@ extension MediaItem {
 }
 
 extension Font {
-    static let brand = Font.system(size: 22, weight: .bold)
+    static let brand = Font.system(size: 13, weight: .semibold)
 }

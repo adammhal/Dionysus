@@ -37,6 +37,7 @@ struct PosterCell: View {
                 .frame(width: w, height: w * 1.5)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .matchedTransitionSource(id: sid, in: ns) { $0.clipShape(RoundedRectangle(cornerRadius: 8)) }
+                .stageFocus()
                 if size == .regular {
                     // Infuse captions every poster with its title and year
                     VStack(alignment: .leading, spacing: 1) {
@@ -61,7 +62,8 @@ struct Shelf<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.system(size: 20, weight: .semibold)).padding(.horizontal, size == .regular ? 32 : 20)
-            ScrollView(.horizontal) { LazyHStack(spacing: size == .regular ? 14 : 10) { content }.padding(.horizontal, size == .regular ? 32 : 20).scrollTargetLayout() }
+            ScrollView(.horizontal) { LazyHStack(spacing: size == .regular ? 14 : 10) { content }.padding(.horizontal, size == .regular ? 32 : 20).padding(.top, 4).scrollTargetLayout() }
+                .environment(\.stageFocusInset, size == .regular ? 32 : 20)
                 .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden)
                 // a selection tick each time the row moves one item along, like the old carousel
                 .onScrollGeometryChange(for: Int.self) { Int(max(0, $0.contentOffset.x) / pitch) } action: { _, n in index = n }
