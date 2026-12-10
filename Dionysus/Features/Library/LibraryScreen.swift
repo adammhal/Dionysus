@@ -116,7 +116,7 @@ struct LibraryPoster: View {
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink2).lineLimit(1)
         }
         .contentShape(Rectangle())
-        .task(id: torrent.id) { match = await TitleMatcher.shared.match(torrent.filename) }
+        .task(id: "\(torrent.id)|\(MatchOverrides.shared.version)") { match = await TitleMatcher.shared.match(torrent.filename, hash: torrent.hash) }
     }
 }
 
@@ -149,7 +149,7 @@ struct LibraryRow: View {
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
-        .task(id: torrent.id) { match = await TitleMatcher.shared.match(torrent.filename) }
+        .task(id: "\(torrent.id)|\(MatchOverrides.shared.version)") { match = await TitleMatcher.shared.match(torrent.filename, hash: torrent.hash) }
     }
 }
 
@@ -170,6 +170,7 @@ struct LibraryFileSheet: View {
     @StateObject private var vm = FileDetailsViewModel()
     @State private var match: MediaItem?
     @State private var confirmDelete = false
+    @State private var fixing = false
     private func size(_ b: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(b), countStyle: .file) }
     var body: some View {
         ScrollView {
@@ -188,6 +189,13 @@ struct LibraryFileSheet: View {
                     if torrent.status == "downloaded" { DoneDot() }
                 }
                 Text(torrent.filename).font(.system(size: 13)).foregroundStyle(Theme.ink3).lineLimit(3)
+                // wrong poster: pick the right title for this file only
+                Button { fixing = true } label: {
+                    Label(MatchOverrides.shared.isSet(torrent.hash) ? "Change title" : "Wrong title? Fix it", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.lamp)
+                        .padding(.horizontal, 14).frame(height: 36).background(Theme.lamp.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
                 if torrent.status != "downloaded" {
                     VStack(alignment: .leading, spacing: 8) {
                         GeometryReader { g in Capsule().fill(Color.white.opacity(0.08)).overlay(alignment: .leading) { Capsule().fill(Theme.wine).frame(width: g.size.width * (torrent.progress ?? 0) / 100) } }.frame(height: 6)
@@ -229,8 +237,79 @@ struct LibraryFileSheet: View {
         .presentationBackground(Theme.raised)
         .presentationCornerRadius(26)
         .task {
-            match = await TitleMatcher.shared.match(torrent.filename)
+            match = await TitleMatcher.shared.match(torrent.filename, hash: torrent.hash)
             await vm.fetchDetails(id: torrent.id)
+        }
+        .sheet(isPresented: $fixing) {
+            FixMatchSheet(torrent: torrent) { picked in
+                MatchOverrides.shared.set(picked, for: torrent.hash)
+                withAnimation(Theme.standard) { match = picked }
+                fixing = false
+            }
+        }
+    }
+}
+
+/// Search TMDB and pick the title this one file really is. Only this torrent changes.
+struct FixMatchSheet: View {
+    let torrent: RealDebridTorrent
+    let onPick: (MediaItem?) -> Void
+    @State private var query = ""
+    @State private var results: [MediaItem] = []
+    @State private var searching = false
+    @FocusState private var focus: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Which title is this?").font(.system(size: 20, weight: .bold))
+            Text(ReleaseName.readable(torrent.filename)).font(.system(size: 13)).foregroundStyle(Theme.ink3).lineLimit(2)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink2)
+                TextField("Title", text: $query).focused($focus).submitLabel(.search).autocorrectionDisabled()
+                if searching { ProgressView().controlSize(.small) }
+            }
+            .padding(.horizontal, 14).frame(height: 44).background(Color.white.opacity(0.08), in: Capsule())
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(results) { item in
+                        Button { onPick(item) } label: {
+                            HStack(spacing: 12) {
+                                CachedAsyncImage(url: tmdbURL(item.underlyingMedia.posterPath, "w154")) { p in
+                                    if let img = p.image { img.resizable().scaledToFill() } else { Theme.tile }
+                                }
+                                .frame(width: 44, height: 66).clipShape(RoundedRectangle(cornerRadius: 6))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.title).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+                                    Text([item.isShow ? "Show" : "Movie", item.year].filter { !$0.isEmpty }.joined(separator: " · "))
+                                        .font(.system(size: 13)).foregroundStyle(Theme.ink2)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(8).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            if MatchOverrides.shared.isSet(torrent.hash) {
+                Button("Go back to the automatic match") { onPick(nil) }
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2).frame(maxWidth: .infinity)
+            }
+        }
+        .padding(20)
+        .background(Theme.raised)
+        .presentationDetents([.large])
+        .presentationBackground(Theme.raised)
+        .onAppear { query = TitleMatcher.parse(torrent.filename).title; focus = true }
+        .task(id: query) {
+            try? await Task.sleep(for: .milliseconds(280))
+            let q = query.trimmingCharacters(in: .whitespaces)
+            guard !q.isEmpty else { results = []; return }
+            searching = true
+            let found = (try? await APIService.shared.searchAll(query: q)) ?? []
+            searching = false
+            withAnimation(Theme.standard) { results = found }
         }
     }
 }

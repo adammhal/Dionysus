@@ -51,6 +51,6 @@ struct OnStageCard: View {
         }
         .buttonStyle(.plain)
         .animation(Theme.standard, value: p)
-        .task(id: torrent.id) { match = await TitleMatcher.shared.match(torrent.filename) }
+        .task(id: "\(torrent.id)|\(MatchOverrides.shared.version)") { match = await TitleMatcher.shared.match(torrent.filename, hash: torrent.hash) }
     }
 }
