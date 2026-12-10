@@ -151,6 +151,9 @@ struct SourcesSheet: View {
     @State private var inspecting: Torrent?
     @State private var confirmedInspect = false
     @State private var imdb: String?
+    @State private var smart: SmartPick?
+    @State private var blocked: Set<String> = []
+    @State private var notice: String?
     @FocusState private var nameFocus: Bool
 
     private var query: String {
@@ -166,11 +169,17 @@ struct SourcesSheet: View {
         return (season, episode)
     }
     private var rows: [Torrent] {
-        ReleaseMatcher.filter(vm.torrents.filter { $0.magnet != nil }, season: target.season, episode: target.episode)
+        let sorted = ReleaseMatcher.filter(vm.torrents.filter { $0.magnet != nil && !blocked.contains($0.id) }, season: target.season, episode: target.episode)
             .filter { filter == "All" || (filter == "4K" && $0.quality == "2160p") || (filter == "1080" && $0.quality == "1080p") || (filter == "instant" && $0.rdCached == true) }
             .filter { nameQuery.isEmpty || nameQuery == (customQuery ?? query) || $0.name.localizedCaseInsensitiveContains(nameQuery) }
             .sorted { ($0.rdCached == true ? 1 : 0, rank($0.quality)) > ($1.rdCached == true ? 1 : 0, rank($1.quality)) }
+        // Smart Get's pick on top, then its backup when it isn't sure
+        let lead = leadIDs.filter { id in sorted.contains { $0.id == id } }
+        return lead.compactMap { id in sorted.first { $0.id == id } } + sorted.filter { !lead.contains($0.id) }
     }
+    private var leadIDs: [String] { [smart?.pickId, smart?.sure == true ? nil : smart?.backupId].compactMap { $0 } }
+    /// The first of the pick and its backup still in the list.
+    private var recommendedID: String? { leadIDs.first { id in rows.contains { $0.id == id } } }
     private func rank(_ q: String?) -> Int { ["2160p": 4, "1080p": 3, "720p": 2, "480p": 1][q ?? ""] ?? 0 }
 
     var body: some View {
@@ -178,6 +187,16 @@ struct SourcesSheet: View {
             header
             filters
             LoadBar(active: vm.isLoading).padding(.horizontal, 16).padding(.bottom, 6)
+            if let notice {
+                HStack(spacing: 8) {
+                    Image(systemName: "nosign").foregroundStyle(Theme.danger)
+                    Text(notice).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
+                }
+                .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 16).padding(.bottom, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if let p = vm.rdProblem {
                 HStack(spacing: 8) {
                     Image(systemName: "key.slash.fill").foregroundStyle(Theme.danger)
@@ -204,7 +223,15 @@ struct SourcesSheet: View {
 
     private func load(force: Bool) async {
         imdb = await APIService.shared.fetchImdbId(for: item.underlyingMedia)
+        if force { smart = nil; blocked = [] }
         await vm.fetchTorrents(for: customQuery ?? query, imdbId: imdb, tmdbId: item.isShow ? nil : item.id, forceRefresh: force)
+        // Smart Get: the source Adam would choose, opened and ready
+        let found = vm.torrents.filter { $0.magnet != nil }
+        guard !found.isEmpty, let p = await SmartPicker.pick(item: item, season: target.season, episode: target.episode, wholeSeries: false, from: found) else { return }
+        withAnimation(Theme.enter) {
+            smart = p
+            if openID == nil { openID = recommendedID }
+        }
     }
 
     private var header: some View {
@@ -285,7 +312,17 @@ struct SourcesSheet: View {
     @ViewBuilder private func row(_ t: Torrent) -> some View {
         let open = openID == t.id
         let owned = t.infoHash.map { vm.existingTorrentHashes.contains($0) } ?? false
+        let recommended = recommendedID == t.id
         VStack(alignment: .leading, spacing: 0) {
+            if recommended, let smart {
+                HStack(spacing: 6) {
+                    GrapeMark(color: Theme.lamp).frame(width: 12, height: 12)
+                    Text("RECOMMENDED").font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(Theme.lamp)
+                    Text(t.id == smart.pickId ? smart.reason : "The next best match").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink2).lineLimit(1)
+                }
+                .padding(.top, 12)
+                .transition(.opacity)
+            }
             HStack(spacing: 10) {
                 ResolutionBadge(quality: t.quality)
                 FormatMarks(name: t.name)
@@ -299,7 +336,7 @@ struct SourcesSheet: View {
             .frame(height: 64)
             if open {
                 HStack(spacing: 12) {
-                    Text(t.name).font(.system(size: 12)).foregroundStyle(Theme.ink3).lineLimit(3)
+                    Text(ReleaseName.readable(t.name)).font(.system(size: 12)).foregroundStyle(Theme.ink3).lineLimit(3)
                     Spacer(minLength: 0)
                     Button { inspect(t) } label: {
                         Image(systemName: "eye.fill").font(.system(size: 13, weight: .semibold)).frame(width: 34, height: 34).background(Color.white.opacity(0.1), in: Circle())
@@ -318,6 +355,7 @@ struct SourcesSheet: View {
         .padding(.horizontal, 8)
         .background { SourceRowLight(phase: phases[t.id] ?? .idle).clipShape(RoundedRectangle(cornerRadius: 12)) }
         .background(open ? Color.white.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .overlay { if recommended { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.lamp.opacity(0.28)) } }
         .opacity(openID == nil || open ? 1 : 0.4)
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(Theme.enter) { openID = open ? nil : t.id } }
@@ -354,6 +392,18 @@ struct SourcesSheet: View {
     }
 
     private func fail(_ t: Torrent) {
+        if vm.addBlocked {
+            SmartPicker.reportBlocked(t)
+            let next = rows.firstIndex(where: { $0.id == t.id }).flatMap { i in rows.indices.contains(i + 1) ? rows[i + 1].id : nil }
+            withAnimation(Theme.enter) {
+                phases[t.id] = nil
+                blocked.insert(t.id)
+                openID = next
+                notice = "Real-Debrid blocks that one. Next best is open."
+            }
+            Task { try? await Task.sleep(for: .seconds(3)); withAnimation(Theme.standard) { notice = nil } }
+            return
+        }
         withAnimation(Theme.enter) {
             phases[t.id] = .failed
             problems[t.id] = vm.addProblem ?? Problem(icon: "exclamationmark.triangle.fill", title: "Couldn't add", detail: "Real-Debrid didn't accept this source. Try another.")

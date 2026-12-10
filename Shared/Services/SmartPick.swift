@@ -39,3 +39,32 @@ enum SmartPicker {
     }
 }
 
+extension SmartPicker {
+    /// Real-Debrid refused it with a copyright claim.
+    static func isBlocked(_ error: Error) -> Bool {
+        switch error as? APIError {
+        case .infringingFile: return true
+        case .realDebridCode(let code, _): return code == 35
+        default: return false
+        }
+    }
+
+    /// Tells the server, so no search offers it again.
+    static func reportBlocked(_ t: Torrent) {
+        guard let magnet = t.magnet else { return }
+        var req = URLRequest(url: URL(string: "https://dionysus-server-py-production.up.railway.app/api/v1/assist/blocked")!, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["magnet": magnet, "name": t.name])
+        Task { _ = try? await URLSession.shared.data(for: req) }
+    }
+}
+
+enum ReleaseName {
+    /// "JoJos.Bizarre.Adventure.S06E03.1080p" reads as "JoJos Bizarre Adventure S06E03 1080p".
+    static func readable(_ name: String) -> String {
+        name.replacingOccurrences(of: "[._]", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+}

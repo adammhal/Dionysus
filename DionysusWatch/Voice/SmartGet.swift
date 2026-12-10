@@ -24,25 +24,6 @@ enum SmartGet {
     private struct SeasonInfo: Decodable { let number: Int; let episodes: Int? }
     private struct Reply: Decodable { let item: Item?; let needsSeason: Bool?; let sources: [Torrent]?; let pick: SmartPick? }
 
-    /// Real-Debrid refused it with a copyright claim.
-    static func isBlocked(_ error: Error) -> Bool {
-        switch error as? APIError {
-        case .infringingFile: return true
-        case .realDebridCode(let code, _): return code == 35
-        default: return false
-        }
-    }
-
-    /// Tells the server, so no search offers it again.
-    static func reportBlocked(_ t: Torrent) {
-        guard let magnet = t.magnet else { return }
-        var req = URLRequest(url: URL(string: base + "blocked")!, timeoutInterval: 10)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["magnet": magnet, "name": t.name])
-        Task { _ = try? await URLSession.shared.data(for: req) }
-    }
-
     /// Only the title, season and episode (fast, about 0.2 s): enough to show the poster.
     static func resolve(said: String, _ cmd: VoiceCommand) async -> SmartGetResult? { await call("resolve", said, cmd, timeout: 6) }
     /// The whole thing: title, sources and the pick.

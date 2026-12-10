@@ -8,6 +8,8 @@ struct SearchScreen: View {
     @StateObject private var discover = TraktDiscover.shared
     @StateObject private var files = DebridFilesViewModel()
     @State private var scope: Scope = .all
+    /// "steel ball run", "the bear s2e4": straight to that season or episode
+    @State private var resolved: Resolved?
     @Environment(\.horizontalSizeClass) private var size
     enum Scope: Hashable { case all, library, watchlist }
     private var watchlistHits: [MediaItem] { query.isEmpty ? discover.watchlist : discover.watchlist.filter { $0.title.localizedCaseInsensitiveContains(query) } }
@@ -39,6 +41,7 @@ struct SearchScreen: View {
                     } else if vm.searchResults.isEmpty && !vm.isLoading {
                         Image(systemName: "magnifyingglass").font(.system(size: 28)).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity).padding(.top, 60)
                     } else {
+                        if let resolved { ResolvedCard(r: resolved).padding(.horizontal, 20).padding(.top, 10).transition(.opacity.combined(with: .scale(scale: 0.98))) }
                         PosterGrid(items: vm.searchResults, ns: ns)
                     }
                 }
@@ -62,7 +65,13 @@ struct SearchScreen: View {
         .task(id: query) {
             vm.query = query
             try? await Task.sleep(for: .milliseconds(300))
+            let q = query.trimmingCharacters(in: .whitespaces)
+            async let found: Resolved? = q.count >= 4 ? SmartResolve.resolve(q) : nil
             await vm.performSearch()
+            let r = await found
+            guard !Task.isCancelled else { return }
+            // only when it lands on a season or an episode; a plain title is already the top result
+            withAnimation(Theme.enter) { resolved = r?.season != nil ? r : nil }
         }
     }
 }
@@ -126,5 +135,41 @@ struct PosterGrid: View {
             }
         }
         .padding(.horizontal, 20)
+    }
+}
+
+/// The season or episode the words named, with one button to its Sources.
+struct ResolvedCard: View {
+    @EnvironmentObject var state: AppState
+    let r: Resolved
+    @State private var frame: CGRect = .zero
+    private var line: String {
+        guard let s = r.season else { return "" }
+        if let e = r.episode { return "Season \(s) · Episode \(e)" }
+        if let n = r.seasonName, !n.lowercased().hasPrefix("season") { return "Season \(s) · \(n.capitalized)" }
+        return "Season \(s)"
+    }
+    var body: some View {
+        HStack(spacing: 14) {
+            AsyncImage(url: tmdbURL(r.item.underlyingMedia.posterPath, "w185")) { $0.resizable().scaledToFill() } placeholder: { Theme.tile }
+                .frame(width: 54, height: 80).clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(r.item.title).font(.system(size: 17, weight: .bold)).lineLimit(1)
+                Text(line).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.lamp).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button {
+                state.sources = .init(item: r.item, season: r.season, episode: r.episode, from: frame, onGot: {}, fromWine: true)
+            } label: {
+                Image(systemName: "bolt.fill").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 44, height: 44).background(Theme.wine, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .accessibilityLabel("Sources")
+        }
+        .padding(12)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.lamp.opacity(0.22)))
     }
 }

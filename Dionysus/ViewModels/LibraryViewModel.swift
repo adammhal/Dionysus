@@ -33,6 +33,8 @@ class LibraryViewModel: ObservableObject {
     @Published var addErrorMessage: String? = nil
     /// Why the last add failed, for the Sources row.
     @Published var addProblem: Problem? = nil
+    /// The last add failed because Real-Debrid blocks this release (copyright claim).
+    @Published var addBlocked = false
 
     init() {
         // Clean up any torrent left pending from a previous session (e.g. force-kill)
@@ -89,6 +91,7 @@ class LibraryViewModel: ObservableObject {
         addState = .loading
         addErrorMessage = nil
         addProblem = nil
+        addBlocked = false
         do {
             let (id, info) = try await APIService.shared.addMagnetForInspection(magnet: magnet)
             pendingTorrentId = id
@@ -98,6 +101,7 @@ class LibraryViewModel: ObservableObject {
             addState = .error
             addErrorMessage = friendlyMessage(for: error, context: .addMagnet)
             addProblem = Problem(error)
+            addBlocked = SmartPicker.isBlocked(error)
         } catch {
             addState = .error
             addErrorMessage = error.localizedDescription

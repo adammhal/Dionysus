@@ -116,7 +116,7 @@ struct SourcesView: View {
 
     /// Real-Debrid refused it: tell the server so no search offers it again, and move to the next one.
     private func skipBlocked(_ t: Torrent) {
-        SmartGet.reportBlocked(t)
+        SmartPicker.reportBlocked(t)
         let after = rows.firstIndex(where: { $0.id == t.id }).flatMap { i in rows.indices.contains(i + 1) ? rows[i + 1].id : nil }
         withAnimation(Theme.standard) {
             blocked.insert(t.id)
@@ -306,7 +306,7 @@ struct SourcePage: View {
                 try? await Task.sleep(for: .milliseconds(1000))
                 withAnimation(.timingCurve(0.4, 0, 0.6, 1, duration: 0.5)) { fill = .drained }
             } catch {
-                if SmartGet.isBlocked(error) {
+                if SmartPicker.isBlocked(error) {
                     withAnimation(.timingCurve(0.4, 0, 0.6, 1, duration: 0.45)) { fill = .idle }
                     onBlocked()
                     return
@@ -404,14 +404,5 @@ struct SourceSkeleton: View {
     }
     private func bar(_ w: CGFloat, _ h: CGFloat, radius: CGFloat = 6) -> some View {
         RoundedRectangle(cornerRadius: radius).fill(Color.white.opacity(0.13)).frame(maxWidth: w == .infinity ? .infinity : w).frame(width: w == .infinity ? nil : w, height: h)
-    }
-}
-
-enum ReleaseName {
-    /// "JoJos.Bizarre.Adventure.S06E03.1080p" reads as "JoJos Bizarre Adventure S06E03 1080p".
-    static func readable(_ name: String) -> String {
-        name.replacingOccurrences(of: "[._]", with: " ", options: .regularExpression)
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
     }
 }

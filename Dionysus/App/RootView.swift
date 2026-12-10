@@ -70,6 +70,9 @@ struct RootView: View {
             if ProcessInfo.processInfo.arguments.contains("-settings") { state.tab = .settings }
             if ProcessInfo.processInfo.arguments.contains("-library") { state.tab = .library }
             if ProcessInfo.processInfo.arguments.contains("-search") { state.tab = .search }
+            // DEBUG -q "steel ball run": Search with that typed in
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-q"), i + 1 < args.count { state.tab = .search; query = args[i + 1] }
             #endif
         }
     }
