@@ -1,0 +1,144 @@
+import SwiftUI
+
+@main
+struct DionysusTVApp: App {
+    @StateObject private var router = TVRouter()
+    @StateObject private var library = LocalLibrary.shared
+
+    var body: some Scene {
+        WindowGroup {
+            TVRootView()
+                .environmentObject(router)
+                .environmentObject(library)
+                .preferredColorScheme(.dark)
+                .background(Theme.page.ignoresSafeArea())
+                .onOpenURL { router.handle($0) }
+        }
+    }
+}
+
+enum TVTab: Hashable { case ask, home, search, library, settings }
+
+/// A request to open the Sources sheet for one title, season and episode.
+struct SourcesRequest: Hashable {
+    let item: MediaItem
+    let season: Int?
+    let episode: Int?
+    var query: String? = nil
+}
+
+/// Holds cross-tab navigation: deep links and the DEBUG launch flags used for screenshots.
+@MainActor
+final class TVRouter: ObservableObject {
+    @Published var tab: TVTab = .home
+    @Published var openDetail: MediaItem?
+    @Published var openSources: SourcesRequest?
+    @Published var searchText: String = ""
+    /// DEBUG -ask "<words>": runs a request at launch, for screenshots.
+    @Published var debugAsk: String?
+    /// What is in Ask's field. Kept here so it survives the tab rebuilding its view.
+    @Published var askText: String = ""
+
+    init() {
+        #if DEBUG
+        applyLaunchFlags(ProcessInfo.processInfo.arguments)
+        #endif
+    }
+
+    /// dionysus://movie/<id>, dionysus://tv/<id>, dionysus://sources/<movie|tv>/<id>?query=...
+    func handle(_ url: URL) {
+        guard url.scheme == "dionysus" else { return }
+        var parts: [String] = []
+        if let host = url.host { parts.append(host) }
+        parts += url.pathComponents.filter { $0 != "/" }
+        guard let kind = parts.first else { return }
+        switch kind {
+        case "movie", "tv":
+            guard parts.count >= 2, let id = Int(parts[1]) else { return }
+            tab = .home
+            Task { await self.loadDetail(kind: kind, id: id) }
+        case "sources":
+            guard parts.count >= 3, let id = Int(parts[2]) else { return }
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "query" }?.value
+            Task {
+                guard let item = await self.item(kind: parts[1], id: id) else { return }
+                let target = ReleaseMatcher.target(in: query ?? "")
+                self.tab = .home
+                self.openSources = SourcesRequest(item: item, season: target?.season, episode: target?.episode, query: query)
+            }
+        default:
+            break
+        }
+    }
+
+    private func loadDetail(kind: String, id: Int) async {
+        guard let item = await item(kind: kind, id: id) else { return }
+        openDetail = item
+    }
+
+    private func item(kind: String, id: Int) async -> MediaItem? {
+        do {
+            if kind == "movie" { return .movie(try await APIService.shared.fetchMovie(id: id)) }
+            return .tvShow(try await APIService.shared.fetchTVShow(id: id))
+        } catch {
+            return nil
+        }
+    }
+
+    #if DEBUG
+    /// Launch flags for screenshots: -tab search|library|settings, -detail movie:<id>|tv:<id>, -q "<search>", -sources.
+    private func applyLaunchFlags(_ args: [String]) {
+        func value(_ flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        if let t = value("-tab") {
+            switch t {
+            case "search": tab = .search
+            case "library": tab = .library
+            case "settings": tab = .settings
+            default: break
+            }
+        }
+        if let q = value("-q") { searchText = q; tab = .search }
+        if let a = value("-ask") { askText = a; tab = .ask }
+        if args.contains("-askIdle") { tab = .ask }
+        // -sources tv:<id>:<season>:<episode> or movie:<id>
+        if let v = value("-sources") {
+            let p = v.split(separator: ":").map(String.init)
+            if p.count >= 2, let id = Int(p[1]) {
+                Task {
+                    guard let item = await self.item(kind: p[0], id: id) else { return }
+                    self.openSources = SourcesRequest(item: item, season: p.count > 2 ? Int(p[2]) : nil, episode: p.count > 3 ? Int(p[3]) : nil)
+                }
+            }
+        }
+        if let d = value("-detail") {
+            let parts = d.split(separator: ":")
+            if parts.count == 2, let id = Int(parts[1]) {
+                let kind = String(parts[0])
+                Task { await self.loadDetail(kind: kind, id: id) }
+            }
+        }
+    }
+    #endif
+}
+
+struct TVRootView: View {
+    @EnvironmentObject private var router: TVRouter
+
+    var body: some View {
+        TabView(selection: $router.tab) {
+            Tab("Ask", systemImage: "mic.fill", value: TVTab.ask) { AskView() }
+            Tab("Home", systemImage: "house.fill", value: TVTab.home) { HomeView() }
+            Tab("Search", systemImage: "magnifyingglass", value: TVTab.search) { SearchView() }
+            Tab("Library", systemImage: "square.stack.fill", value: TVTab.library) { LibraryView() }
+            Tab("Settings", systemImage: "gearshape.fill", value: TVTab.settings) { SettingsView() }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        // play/pause on the Siri Remote, from anywhere: ask
+        .onPlayPauseCommand { withAnimation(TV.spring) { router.tab = .ask } }
+        .tint(Theme.lamp)
+        .fullScreenCover(item: $router.openSources) { SourcesView(request: $0) }
+    }
+}

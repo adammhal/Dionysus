@@ -1,0 +1,453 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		10E8F6C88E73C0AAD3A6E7E8 /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB8824376651337CB7C34E4 /* PlayerScreen.swift */; };
+		1FF5FA6FA4635BC40565D378 /* Secrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 629A15E85DA52D090E500AC7 /* Secrets.swift */; };
+		3FD3D0583A7B1B7E85DA6064 /* Secrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 629A15E85DA52D090E500AC7 /* Secrets.swift */; };
+		5124D7089DECB94C0D7DECA8 /* LabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1413523B12A190FE69EFA04C /* LabApp.swift */; };
+		7E4CCBDA072AD6F5708B88A6 /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB8824376651337CB7C34E4 /* PlayerScreen.swift */; };
+		84BCE9F6BA247216B8DDC83B /* RealDebrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */; };
+		C1CB8004A8D5CF1657F85782 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 8CDBC9B0DFCB374678D19234 /* AetherEngine */; };
+		D288E75B50CA6AEE931E9C0A /* RealDebrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */; };
+		D5E3E87FEA82F1446A25F535 /* LabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1413523B12A190FE69EFA04C /* LabApp.swift */; };
+		E6ACFB00ADC3DB2A6126611C /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 076F7938DA368F6D0131AB10 /* AetherEngine */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1413523B12A190FE69EFA04C /* LabApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabApp.swift; sourceTree = "<group>"; };
+		3AB8824376651337CB7C34E4 /* PlayerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerScreen.swift; sourceTree = "<group>"; };
+		3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealDebrid.swift; sourceTree = "<group>"; };
+		629A15E85DA52D090E500AC7 /* Secrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Secrets.swift; sourceTree = "<group>"; };
+		6F6EBCC73BCAE7C560EBF823 /* DionysusLabTV.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DionysusLabTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F403B374D60D4CD7D107CBDF /* DionysusLab.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DionysusLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4346988BBEA15E5482782C93 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C1CB8004A8D5CF1657F85782 /* AetherEngine in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9B8899558490C41AEC9D4B11 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E6ACFB00ADC3DB2A6126611C /* AetherEngine in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		259B6AB5BD76C22ACCCF2FF6 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F403B374D60D4CD7D107CBDF /* DionysusLab.app */,
+				6F6EBCC73BCAE7C560EBF823 /* DionysusLabTV.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		44BD486FFB46CC0201B7CB64 /* Dionysus */ = {
+			isa = PBXGroup;
+			children = (
+				629A15E85DA52D090E500AC7 /* Secrets.swift */,
+			);
+			name = Dionysus;
+			path = ../Dionysus;
+			sourceTree = "<group>";
+		};
+		7DC213AD2D8E209A535218B3 = {
+			isa = PBXGroup;
+			children = (
+				44BD486FFB46CC0201B7CB64 /* Dionysus */,
+				C482BA28033E34340592DA5B /* Sources */,
+				259B6AB5BD76C22ACCCF2FF6 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C482BA28033E34340592DA5B /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				1413523B12A190FE69EFA04C /* LabApp.swift */,
+				3AB8824376651337CB7C34E4 /* PlayerScreen.swift */,
+				3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0FA2C35993AA7A31DB860528 /* DionysusLab */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1AC5F5C4F750324156187F31 /* Build configuration list for PBXNativeTarget "DionysusLab" */;
+			buildPhases = (
+				A103D70F4B8AC21A0D6C7499 /* Sources */,
+				9B8899558490C41AEC9D4B11 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DionysusLab;
+			packageProductDependencies = (
+				076F7938DA368F6D0131AB10 /* AetherEngine */,
+			);
+			productName = DionysusLab;
+			productReference = F403B374D60D4CD7D107CBDF /* DionysusLab.app */;
+			productType = "com.apple.product-type.application";
+		};
+		3AC23BE6366774B247834E87 /* DionysusLabTV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4B0DB4A83D3F4028B33BE8FA /* Build configuration list for PBXNativeTarget "DionysusLabTV" */;
+			buildPhases = (
+				ACCC58A43F9D3D3A3E45352A /* Sources */,
+				4346988BBEA15E5482782C93 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DionysusLabTV;
+			packageProductDependencies = (
+				8CDBC9B0DFCB374678D19234 /* AetherEngine */,
+			);
+			productName = DionysusLabTV;
+			productReference = 6F6EBCC73BCAE7C560EBF823 /* DionysusLabTV.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		13CA72794EF9F31A90C53846 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					0FA2C35993AA7A31DB860528 = {
+						DevelopmentTeam = BV94GNRP6Y;
+						ProvisioningStyle = Automatic;
+					};
+					3AC23BE6366774B247834E87 = {
+						DevelopmentTeam = BV94GNRP6Y;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = E9DC58DDFCE5FE9854740B26 /* Build configuration list for PBXProject "DionysusLab" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 7DC213AD2D8E209A535218B3;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				428D51CE1D9323C19DF0CC0C /* XCRemoteSwiftPackageReference "AetherEngine" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 259B6AB5BD76C22ACCCF2FF6 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				3AC23BE6366774B247834E87 /* DionysusLabTV */,
+				0FA2C35993AA7A31DB860528 /* DionysusLab */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A103D70F4B8AC21A0D6C7499 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5124D7089DECB94C0D7DECA8 /* LabApp.swift in Sources */,
+				7E4CCBDA072AD6F5708B88A6 /* PlayerScreen.swift in Sources */,
+				D288E75B50CA6AEE931E9C0A /* RealDebrid.swift in Sources */,
+				3FD3D0583A7B1B7E85DA6064 /* Secrets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ACCC58A43F9D3D3A3E45352A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5E3E87FEA82F1446A25F535 /* LabApp.swift in Sources */,
+				10E8F6C88E73C0AAD3A6E7E8 /* PlayerScreen.swift in Sources */,
+				84BCE9F6BA247216B8DDC83B /* RealDebrid.swift in Sources */,
+				1FF5FA6FA4635BC40565D378 /* Secrets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		3FA7FA91E5F2D6D3852FFA8C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
+				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
+				INFOPLIST_KEY_CFBundleDisplayName = "Dionysus Lab";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = adammmhal.DionysusLab.tv;
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Release;
+		};
+		84CB50DEFCEA5142852DEF6D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = BV94GNRP6Y;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				TVOS_DEPLOYMENT_TARGET = 18.0;
+			};
+			name = Release;
+		};
+		A7E316E34897628C10F4FDA1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = BV94GNRP6Y;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TVOS_DEPLOYMENT_TARGET = 18.0;
+			};
+			name = Debug;
+		};
+		CEAFC33100098A5B68ADA0F3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_CFBundleDisplayName = "Dionysus Lab";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = adammmhal.DionysusLab;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		DD87CF77585478EC03B9FD40 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_CFBundleDisplayName = "Dionysus Lab";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = adammmhal.DionysusLab;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F0E6877CF456D32634F3FAB3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
+				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
+				INFOPLIST_KEY_CFBundleDisplayName = "Dionysus Lab";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = adammmhal.DionysusLab.tv;
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1AC5F5C4F750324156187F31 /* Build configuration list for PBXNativeTarget "DionysusLab" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD87CF77585478EC03B9FD40 /* Debug */,
+				CEAFC33100098A5B68ADA0F3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4B0DB4A83D3F4028B33BE8FA /* Build configuration list for PBXNativeTarget "DionysusLabTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0E6877CF456D32634F3FAB3 /* Debug */,
+				3FA7FA91E5F2D6D3852FFA8C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E9DC58DDFCE5FE9854740B26 /* Build configuration list for PBXProject "DionysusLab" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A7E316E34897628C10F4FDA1 /* Debug */,
+				84CB50DEFCEA5142852DEF6D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		428D51CE1D9323C19DF0CC0C /* XCRemoteSwiftPackageReference "AetherEngine" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/superuser404notfound/AetherEngine";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 7.79.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		076F7938DA368F6D0131AB10 /* AetherEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 428D51CE1D9323C19DF0CC0C /* XCRemoteSwiftPackageReference "AetherEngine" */;
+			productName = AetherEngine;
+		};
+		8CDBC9B0DFCB374678D19234 /* AetherEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 428D51CE1D9323C19DF0CC0C /* XCRemoteSwiftPackageReference "AetherEngine" */;
+			productName = AetherEngine;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 13CA72794EF9F31A90C53846 /* Project object */;
+}
