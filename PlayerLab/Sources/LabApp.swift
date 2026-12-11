@@ -49,6 +49,11 @@ struct LibraryList: View {
 
     private func load() async {
         do { items = try await RD.library(); problem = nil } catch { problem = error.localizedDescription }
+        // -play "<part of a file name>": open that file at launch, for the simulator
+        let args = ProcessInfo.processInfo.arguments
+        if playing == nil, let i = args.firstIndex(of: "-play"), i + 1 < args.count {
+            playing = items.first { $0.filename.localizedCaseInsensitiveContains(args[i + 1]) }
+        }
     }
 
     /// What the name says it is, to pick test files quickly.

@@ -36,7 +36,10 @@ struct PlayerScreen: View {
         .onDisappear { engine.stop() }
         .onReceive(engine.$state) { s in
             state = s
-            if s == .playing, firstFrame == nil { firstFrame = Date().timeIntervalSince(started) }
+            if s == .playing, firstFrame == nil {
+                firstFrame = Date().timeIntervalSince(started)
+                preferEnglish()
+            }
         }
         .onReceive(engine.clock.$currentTime) { time = $0 }
         .onReceive(engine.$duration) { duration = $0 }
@@ -60,6 +63,19 @@ struct PlayerScreen: View {
         }
         .onExitCommand { dismiss() }
         #endif
+    }
+
+    /// Dionysus rule under test: English audio when the file has it, whatever its default is.
+    /// DEBUG -sub turns on the first subtitle track (English first), to see how it is drawn.
+    private func preferEnglish() {
+        let english = audio.filter { ["eng", "en"].contains($0.language?.lowercased() ?? "") && !$0.isCommentary }
+        if let current = audio.first(where: { $0.id == activeAudio }), !["eng", "en"].contains(current.language?.lowercased() ?? ""),
+           let best = english.max(by: { ($0.channels, $0.isAtmos ? 1 : 0) < ($1.channels, $1.isAtmos ? 1 : 0) }) {
+            engine.selectAudioTrack(index: best.id)
+        }
+        if ProcessInfo.processInfo.arguments.contains("-sub"), let t = subs.first(where: { ["eng", "en"].contains($0.language?.lowercased() ?? "") }) ?? subs.first {
+            engine.selectSubtitleTrack(index: t.id)
+        }
     }
 
     private func start() async {
