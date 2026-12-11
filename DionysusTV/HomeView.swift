@@ -108,6 +108,9 @@ struct HomeView: View {
 struct StageHeader: View {
     let item: MediaItem
     @EnvironmentObject private var router: TVRouter
+    @FocusState private var sourcesFocused: Bool
+    /// Once per launch: start in the page, on Sources, not in the sidebar.
+    private static var placed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -120,6 +123,7 @@ struct StageHeader: View {
                     Label("Sources", systemImage: "bolt.fill")
                 }
                 .buttonStyle(ActionStyle(primary: true))
+                .focused($sourcesFocused)
                 NavigationLink(value: item) { Text("Details") }.buttonStyle(ActionStyle())
             }
             .padding(.top, 8)
@@ -130,6 +134,13 @@ struct StageHeader: View {
         .padding(.leading, TV.margin)
         .frame(height: 640, alignment: .bottomLeading)
         .focusSection()
+        .defaultFocus($sourcesFocused, true)
+        .task {
+            guard !Self.placed else { return }
+            Self.placed = true
+            try? await Task.sleep(for: .milliseconds(250))
+            sourcesFocused = true
+        }
     }
 }
 

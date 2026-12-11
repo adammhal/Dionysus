@@ -46,10 +46,12 @@ struct AskView: View {
     @StateObject private var model = AskModel()
     @EnvironmentObject private var router: TVRouter
     @State private var text = ""
+    @State private var asked = ""
     @FocusState private var focus: Field?
     enum Field: Hashable { case field, get }
 
     var body: some View {
+        NavigationStack {
         ZStack {
             HouseBackdrop(item: model.item, dim: model.item == nil ? 0 : 0.25)
             if model.item == nil {
@@ -58,14 +60,30 @@ struct AskView: View {
             VStack(alignment: .leading, spacing: 30) {
                 Spacer(minLength: 0)
                 content
-                askField
             }
             .padding(.horizontal, TV.margin).padding(.bottom, 90)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }
+        }
+        // the system search field: focusing it offers "hold the mic to dictate"
+        .searchable(text: $text, placement: .automatic, prompt: "Ask Dionysus")
+        // that keyboard has no submit key, so a pause is the submit: dictation lands all at once
+        .task(id: text) {
+            let t = text.trimmingCharacters(in: .whitespaces)
+            guard t.count >= 3, t != asked else { return }
+            try? await Task.sleep(for: .milliseconds(1100))
+            guard !Task.isCancelled else { return }
+            asked = t
+            await model.ask(t)
+        }
+        .onSubmit(of: .search) {
+            let t = text.trimmingCharacters(in: .whitespaces)
+            guard t.count >= 3, t != asked else { return }
+            asked = t
+            Task { await model.ask(t) }
+        }
         .onAppear {
             if let a = router.debugAsk { router.debugAsk = nil; Task { await model.ask(a) } }
-            else if model.stage == .idle { focus = .field }
         }
         .onChange(of: model.stage) { _, s in if s == .found { focus = .get } }
     }
@@ -76,7 +94,7 @@ struct AskView: View {
             VStack(alignment: .leading, spacing: 18) {
                 GrapeMark(color: Theme.lamp).frame(width: 64, height: 64)
                 Text("What should I add?").font(.system(size: 64, weight: .bold)).foregroundStyle(Theme.ink)
-                Text("Hold the mic on the remote and say it. \u{201C}Add Steel Ball Run episode 3.\u{201D}")
+                Text("Try \u{201C}Add Steel Ball Run episode 3.\u{201D}")
                     .font(.system(size: 28)).foregroundStyle(Theme.ink2)
             }
             .transition(.opacity)
@@ -112,21 +130,6 @@ struct AskView: View {
         }
     }
 
-    private var askField: some View {
-        HStack(spacing: 22) {
-            Image(systemName: "mic.fill").font(.system(size: 28, weight: .semibold)).foregroundStyle(Theme.ink2)
-            TextField("Ask Dionysus", text: $text)
-                .font(.system(size: 30))
-                .focused($focus, equals: .field)
-                .submitLabel(.search)
-                .onSubmit {
-                    let t = text
-                    text = ""
-                    Task { await model.ask(t) }
-                }
-        }
-        .frame(maxWidth: 1100, alignment: .leading)
-    }
 }
 
 /// The answer: the title, what was asked for, the one source in focus (select it to get it), and the way to the rest.
