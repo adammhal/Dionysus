@@ -1,0 +1,243 @@
+import SwiftUI
+
+// Theatre on the TV: the room is dark, the title's own art is the set, and focus is the spotlight.
+// A focused thing lifts and is lit from below by the warm lamp; everything else waits in the dark.
+
+enum TV {
+    /// The overscan-safe margin every screen lines up on.
+    static let margin: CGFloat = 96
+    static let spring = Animation.spring(response: 0.38, dampingFraction: 0.86)
+}
+
+/// Remote art that fades in once it has loaded.
+struct Art: View {
+    let url: URL?
+    var body: some View {
+        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.45))) { phase in
+            if case .success(let image) = phase {
+                image.resizable().scaledToFill().transition(.opacity)
+            } else {
+                Color.clear
+            }
+        }
+    }
+}
+
+/// The set: the title's backdrop over the whole screen, darkened toward the text and the floor,
+/// with the lamp pooled where the title stands. It cross-fades when the title changes.
+struct HouseBackdrop: View {
+    let item: MediaItem?
+    /// 0 is the full set; 1 is the house lights down (shelves scrolled into view).
+    var dim: Double = 0
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                Theme.page
+                if let item {
+                    Art(url: tmdbURL(item.backdropPath ?? item.posterPath, "original"))
+                        .frame(width: g.size.width, height: g.size.height).clipped()
+                        .id(item.key)
+                        .transition(.opacity)
+                }
+                // toward the text on the left, and down to the floor
+                LinearGradient(stops: [.init(color: Theme.page.opacity(0.92), location: 0), .init(color: Theme.page.opacity(0.5), location: 0.4),
+                                       .init(color: .clear, location: 0.75)], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: Theme.page.opacity(0.72), location: 0.7),
+                                       .init(color: Theme.page, location: 1)], startPoint: .top, endPoint: .bottom)
+                StagePool(strength: 0.9).frame(width: 1300, height: 760).offset(x: -560, y: 170)
+                Theme.page.opacity(0.62 * dim)
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+        .animation(.easeInOut(duration: 0.6), value: item?.key)
+        .animation(.easeInOut(duration: 0.4), value: dim)
+        .ignoresSafeArea()
+    }
+}
+
+/// The title's logo when it has one, its name in big type otherwise.
+struct TitleMark: View {
+    let item: MediaItem
+    var maxWidth: CGFloat = 760
+    var maxHeight: CGFloat = 220
+    @State private var logo: URL?
+    @State private var looked = false
+
+    var body: some View {
+        Group {
+            if let logo {
+                AsyncImage(url: logo) { phase in
+                    if case .success(let image) = phase {
+                        image.resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
+                            .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
+                    } else { name.opacity(0) }
+                }
+            } else {
+                name.opacity(looked ? 1 : 0)
+            }
+        }
+        .frame(maxWidth: maxWidth, minHeight: 120, alignment: .bottomLeading)
+        .task(id: item.key) {
+            logo = nil; looked = false
+            let extras = await MediaDetailsService.shared.extras(for: item)
+            logo = extras.logoPath.flatMap { tmdbURL($0, "w780") }
+            withAnimation(.easeOut(duration: 0.3)) { looked = true }
+        }
+    }
+
+    private var name: some View {
+        Text(item.title).font(.system(size: 84, weight: .bold)).foregroundStyle(Theme.ink).lineLimit(2).minimumScaleFactor(0.6)
+    }
+}
+
+/// A card that is lit when focused: it lifts, brightens, and casts warm light on the floor under it.
+/// `onFocus` lets a shelf tell the set which title is in the spotlight.
+struct LitCardStyle: ButtonStyle {
+    var radius: CGFloat = 18
+    /// How far it grows in focus: posters 8%, wide rows less.
+    var lift: CGFloat = 1.08
+    var onFocus: (Bool) -> Void = { _ in }
+
+    func makeBody(configuration: Configuration) -> some View {
+        LitBody(configuration: configuration, radius: radius, lift: lift, onFocus: onFocus)
+    }
+
+    private struct LitBody: View {
+        let configuration: ButtonStyleConfiguration
+        let radius: CGFloat
+        let lift: CGFloat
+        let onFocus: (Bool) -> Void
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            configuration.label
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .brightness(focused ? 0 : -0.14)
+                .shadow(color: .black.opacity(focused ? 0.5 : 0.2), radius: focused ? 30 : 8, y: focused ? 24 : 4)
+                .scaleEffect(configuration.isPressed ? 1 + (lift - 1) / 3 : (focused ? lift : 1))
+                .animation(TV.spring, value: focused)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                .onChange(of: focused) { _, f in onFocus(f) }
+        }
+    }
+}
+
+/// Capsule actions. The one primary action is wine; the rest are quiet glass that turns ink when focused.
+struct ActionStyle: ButtonStyle {
+    var primary = false
+    func makeBody(configuration: Configuration) -> some View { ActionBody(configuration: configuration, primary: primary) }
+
+    private struct ActionBody: View {
+        let configuration: ButtonStyleConfiguration
+        let primary: Bool
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .font(.system(size: 29, weight: .semibold))
+                .foregroundStyle(primary ? Theme.ink : (focused ? Color.black : Theme.ink))
+                .padding(.horizontal, 46).frame(height: 76)
+                .background {
+                    Capsule().fill(primary ? AnyShapeStyle(Theme.wine) : AnyShapeStyle(focused ? Theme.ink : Color.white.opacity(0.12)))
+                }
+                .brightness(primary && !focused ? -0.08 : 0)
+                .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 18, y: 12)
+                .scaleEffect(configuration.isPressed ? 0.98 : (focused ? 1.06 : 1))
+                .animation(TV.spring, value: focused)
+        }
+    }
+}
+
+/// A poster, 2:3.
+struct PosterCard: View {
+    let item: MediaItem
+    var width: CGFloat = 248
+    var body: some View {
+        Art(url: tmdbURL(item.posterPath, "w500"))
+            .frame(width: width, height: width * 1.5)
+            .background {
+                ZStack { Theme.tile; Text(item.title).font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.ink3).padding(16) }
+            }
+    }
+}
+
+/// A poster on a shelf. Its name shows only while it is in the spotlight, so a shelf reads as art, not a list.
+struct ShelfPoster: View {
+    let item: MediaItem
+    var width: CGFloat = 248
+    var onFocus: (MediaItem) -> Void = { _ in }
+    @State private var lit = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            NavigationLink(value: item) { PosterCard(item: item, width: width) }
+                .buttonStyle(LitCardStyle(onFocus: { f in lit = f; if f { onFocus(item) } }))
+            Text(item.title).font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                .frame(width: width, alignment: .leading)
+                .opacity(lit ? 1 : 0).offset(y: lit ? 6 : 0)
+                .animation(TV.spring, value: lit)
+        }
+    }
+}
+
+/// A shelf heading.
+struct ShelfTitle: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.system(size: 32, weight: .bold)).foregroundStyle(Theme.ink.opacity(0.92))
+            .padding(.leading, TV.margin)
+    }
+}
+
+/// A horizontal shelf of posters.
+struct Shelf: View {
+    let title: String
+    let items: [MediaItem]
+    var onFocus: (MediaItem) -> Void = { _ in }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ShelfTitle(text: title)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 44) {
+                    ForEach(items) { item in ShelfPoster(item: item, onFocus: onFocus) }
+                }
+                .padding(.horizontal, TV.margin).padding(.top, 30).padding(.bottom, 6)
+            }
+            .scrollClipDisabled()
+        }
+        .focusSection()
+    }
+}
+
+/// Shared error surface: the same Problem card the phone uses, at TV size.
+struct ErrorBanner: View {
+    let error: Error
+    var body: some View {
+        ProblemCard(problem: Problem(error)).scaleEffect(1.5, anchor: .leading).frame(maxWidth: 700, alignment: .leading)
+            .padding(.horizontal, TV.margin)
+    }
+}
+
+/// A quality, a format, a size: small facts as quiet chips. Solid for the one that matters most.
+struct TVChip: View {
+    let text: String
+    var solid = false
+    var body: some View {
+        Text(text).font(.system(size: 21, weight: .bold)).tracking(0.6)
+            .foregroundStyle(solid ? Color.black : Theme.ink2)
+            .padding(.horizontal, 14).frame(height: 38)
+            .background(RoundedRectangle(cornerRadius: 9).fill(solid ? Theme.ink : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.ink2.opacity(solid ? 0 : 0.5), lineWidth: 1.5))
+    }
+}
+
+extension MediaItem {
+    /// The year, the rating and the kind, for a header.
+    var meta: String {
+        var parts: [String] = []
+        if !year.isEmpty { parts.append(year) }
+        if vote > 0 { parts.append(String(format: "★ %.1f", vote)) }
+        parts.append(isShow ? "Series" : "Movie")
+        return parts.joined(separator: "   ·   ")
+    }
+}
