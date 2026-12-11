@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct DionysusWatchApp: App {
     @State private var state = WatchState.shared
-    init() { KeySync.shared.start() }
+    init() { KeySync.shared.start(); _ = VoiceCapture.shared }
 
     var body: some Scene {
         WindowGroup {

@@ -4,24 +4,50 @@ import SwiftUI
 struct HomeView: View {
     @Environment(WatchState.self) private var state
     @State private var pulse = false
+    @State private var voice = VoiceCapture.shared
 
     var body: some View {
         VStack(spacing: 12) {
             Spacer(minLength: 0)
-            TextFieldLink(prompt: Text("Add Game of Thrones")) {
-                Orb(searching: state.thinking)
-                .frame(width: 104, height: 104)
-                .contentShape(Circle())
-            } onSubmit: { text in
-                Haptic.start()
-                state.run(text)
+            if voice.phoneReady || voice.phase != .idle {
+                // our own ears: tap, talk, pause (or tap again)
+                Button { listen() } label: {
+                    Orb(searching: state.thinking || voice.phase == .finishing, listening: voice.phase == .listening, level: voice.level)
+                        .frame(width: 104, height: 104)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .handGestureShortcut(.primaryAction)
+                .disabled(state.thinking)
+                .accessibilityLabel(voice.phase == .listening ? "Stop listening" : "Ask Dionysus")
+            } else {
+                // no phone nearby: Apple's dictation sheet
+                TextFieldLink(prompt: Text("Add Game of Thrones")) {
+                    Orb(searching: state.thinking)
+                    .frame(width: 104, height: 104)
+                    .contentShape(Circle())
+                } onSubmit: { text in
+                    Haptic.start()
+                    state.run(text)
+                }
+                .buttonStyle(.plain)
+                .handGestureShortcut(.primaryAction)
+                .disabled(state.thinking)
+                .accessibilityLabel("Ask Dionysus")
             }
-            .buttonStyle(.plain)
-            .handGestureShortcut(.primaryAction)
-            .disabled(state.thinking)
-            .accessibilityLabel("Ask Dionysus")
 
-            heardChip
+            if voice.phase != .idle {
+                // the words, as they are said
+                Text(voice.text.isEmpty ? " " : voice.text)
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
+                    .multilineTextAlignment(.center).lineLimit(2)
+                    .contentTransition(.interpolate)
+                    .animation(.easeOut(duration: 0.18), value: voice.text)
+                    .frame(height: 40).padding(.horizontal, 8)
+                    .transition(.opacity.combined(with: .offset(y: 6)))
+            } else {
+                heardChip
+            }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
@@ -41,6 +67,15 @@ struct HomeView: View {
         .onChange(of: state.thinking) { _, on in
             if on { withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { pulse = true } }
             else { withAnimation(Theme.standard) { pulse = false } }
+        }
+    }
+
+    private func listen() {
+        if voice.phase == .listening { voice.stop(); Haptic.tap(); return }
+        Haptic.start()
+        voice.start { words in
+            let w = words.trimmingCharacters(in: .whitespaces)
+            if w.isEmpty { Haptic.fail() } else { state.run(w) }
         }
     }
 

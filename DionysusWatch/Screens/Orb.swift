@@ -4,24 +4,29 @@ import SwiftUI
 /// and a thread of lamp light runs round it. Found, the orb opens into the title's art.
 struct Orb: View {
     let searching: Bool
+    var listening = false
+    /// The voice, 0 to 1, while listening: the edge moves with it and the lamp inside brightens.
+    var level: Double = 0
+
+    private var amount: Double { listening ? 0.7 + level * 2.4 : (searching ? 1 : 0) }
 
     var body: some View {
-        TimelineView(.animation(paused: !searching)) { tl in
+        TimelineView(.animation(paused: !searching && !listening)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
             ZStack {
-                Blob(phase: t, amount: searching ? 1 : 0)
+                Blob(phase: t, amount: amount)
                     .fill(RadialGradient(colors: [Color(red: 232 / 255, green: 112 / 255, blue: 150 / 255), Theme.wine, Color(red: 122 / 255, green: 22 / 255, blue: 54 / 255)],
                                          center: UnitPoint(x: 0.4, y: 0.28), startRadius: 2, endRadius: 62))
                     .overlay {
                         // lamp light inside, from above
-                        Blob(phase: t, amount: searching ? 1 : 0)
-                            .fill(RadialGradient(colors: [Theme.lamp.opacity(searching ? 0.32 : 0.16), .clear], center: UnitPoint(x: 0.5, y: 0.25), startRadius: 0, endRadius: 46))
+                        Blob(phase: t, amount: amount)
+                            .fill(RadialGradient(colors: [Theme.lamp.opacity(listening ? 0.2 + level * 0.45 : (searching ? 0.32 : 0.16)), .clear], center: UnitPoint(x: 0.5, y: 0.25), startRadius: 0, endRadius: 46))
                             .blendMode(.screen)
                     }
-                    .overlay(Blob(phase: t, amount: searching ? 1 : 0).stroke(.white.opacity(0.16), lineWidth: 1))
-                    .shadow(color: Theme.wine.opacity(0.5), radius: searching ? 16 : 9)
+                    .overlay(Blob(phase: t, amount: amount).stroke(.white.opacity(0.16), lineWidth: 1))
+                    .shadow(color: Theme.wine.opacity(0.5), radius: searching ? 16 : (listening ? 10 + level * 14 : 9))
                 Image(systemName: "mic.fill").font(.system(size: 38, weight: .semibold)).foregroundStyle(.white)
-                    .opacity(searching ? 0 : 1).scaleEffect(searching ? 0.6 : 1)
+                    .opacity(searching || listening ? 0 : 1).scaleEffect(searching || listening ? 0.6 : 1)
                 // the thread of lamp light
                 Circle().trim(from: 0, to: 0.2)
                     .stroke(Theme.lamp, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
@@ -29,10 +34,12 @@ struct Orb: View {
                     .rotationEffect(.radians(t * 4.2))
                     .opacity(searching ? 0.95 : 0)
             }
-            .scaleEffect(searching ? 0.68 : 1)
+            .scaleEffect(searching ? 0.68 : (listening ? 1.04 + level * 0.1 : 1))
         }
         .frame(width: 104, height: 104)
         .animation(.timingCurve(0.3, 0, 0.1, 1, duration: 0.5), value: searching)
+        .animation(.timingCurve(0.3, 0, 0.1, 1, duration: 0.4), value: listening)
+        .animation(.easeOut(duration: 0.12), value: level)
     }
 }
 

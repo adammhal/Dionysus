@@ -1007,6 +1007,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Dionysus/Dionysus.entitlements;
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Dionysus turns what you say to your Apple Watch into words.";
 				ASSETCATALOG_COMPILER_APPICON_NAME = Dionysus;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
@@ -1041,6 +1042,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Dionysus/Dionysus.entitlements;
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Dionysus turns what you say to your Apple Watch into words.";
 				ASSETCATALOG_COMPILER_APPICON_NAME = Dionysus;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
@@ -1281,6 +1283,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Dionysus;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = adammmhal.Dionysus;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Dionysus listens when you tap the orb, so you can say what to add.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1310,6 +1313,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Dionysus;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = adammmhal.Dionysus;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Dionysus listens when you tap the orb, so you can say what to add.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

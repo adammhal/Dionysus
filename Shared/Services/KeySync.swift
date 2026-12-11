@@ -34,6 +34,24 @@ final class KeySync: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) { apply(context) }
 
+    /// Voice messages between the watch and the phone ("voice": start, audio, stop, partial, final).
+    /// Each app sets this to its own handler; the reply, when there is one, says whether the phone can listen.
+    var onVoice: (([String: Any], (([String: Any]) -> Void)?) -> Void)?
+
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        guard message["voice"] != nil else { return }
+        onVoice?(message, nil)
+    }
+
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        guard message["voice"] != nil, let onVoice else { replyHandler(["ok": false]); return }
+        onVoice(message, replyHandler)
+    }
+
+    func sessionReachabilityDidChange(_ session: WCSession) {
+        NotificationCenter.default.post(name: .phoneReachability, object: nil)
+    }
+
     #if os(iOS)
     func sessionDidBecomeInactive(_ session: WCSession) {}
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
@@ -49,5 +67,8 @@ final class KeySync: NSObject, WCSessionDelegate {
         }
         #endif
     }
+}
+extension Notification.Name {
+    static let phoneReachability = Notification.Name("dionysus.phoneReachability")
 }
 #endif
