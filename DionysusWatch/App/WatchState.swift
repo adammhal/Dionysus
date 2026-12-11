@@ -22,6 +22,7 @@ enum WatchRoute: Hashable {
     case sources(SourcePick)
     case library
     case episodes(MediaItem, season: Int, count: Int?)
+    case choose([MediaItem])
 }
 
 /// One assistant session: a spoken command in, a stack of screens out.
@@ -37,6 +38,9 @@ final class WatchState {
 
     /// The full Smart Get for the screen that is opening; SourcesView awaits it instead of searching again.
     private(set) var pending: (pick: SourcePick, task: Task<SmartGetResult?, Never>)?
+    /// The title the orb is opening into, for the moment between found and the next screen.
+    var opening: MediaItem?
+    private var lastCommand: VoiceCommand?
 
     /// Runs a spoken or typed command. Siri calls this too.
     /// The server understands the words (arcs too: "Steel Ball Run" is JoJo season 6); the poster shows in
@@ -49,13 +53,28 @@ final class WatchState {
         missed = false
         path = []
         pending = nil
+        opening = nil
+        lastCommand = cmd
         let full = Task { await SmartGet.get(said: text, cmd) }
         Task {
             if let r = await SmartGet.resolve(said: text, cmd) {
                 // the art first, so the next screen opens with it
                 ImageStore.shared.prefetch(WatchArt.poster(r.item), WatchArt.backdrop(r.item))
-                thinking = false
+                // the same name on several titles: ask which, before anything else
+                if !r.alternatives.isEmpty {
+                    full.cancel()
+                    for alt in r.alternatives { ImageStore.shared.prefetch(WatchArt.poster(alt)) }
+                    thinking = false
+                    Haptic.tap()
+                    path = [.choose([r.item] + r.alternatives)]
+                    return
+                }
+                // the orb opens into the art, then the next screen takes over
+                _ = await ImageStore.shared.load(WatchArt.backdrop(r.item))
+                withAnimation(.timingCurve(0.3, 0, 0.1, 1, duration: 0.55)) { opening = r.item; thinking = false }
                 Haptic.tap()
+                try? await Task.sleep(for: .milliseconds(480))
+                defer { Task { try? await Task.sleep(for: .milliseconds(700)); opening = nil } }
                 if r.needsSeason { full.cancel(); path = [.show(r.item)]; return }
                 let pick = SourcePick(item: r.item, season: r.season, episode: r.episode, wholeSeries: r.wholeSeries)
                 pending = (pick, full)
@@ -81,6 +100,12 @@ final class WatchState {
         guard let top = ranked.first else { missed = true; Haptic.fail(); return }
         Haptic.tap()
         path = confident(top, cmd, ranked) ? route(top, cmd) : [.results(cmd.title)]
+    }
+
+    /// A title picked from the chooser: on to its season, episode or sources, as asked.
+    func chose(_ item: MediaItem) {
+        Haptic.tap()
+        path = route(item, lastCommand ?? VoiceCommand(title: item.title))
     }
 
     /// Takes the prefetched Smart Get for this screen, once.

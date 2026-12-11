@@ -4,25 +4,34 @@ import SwiftUI
 /// "add steel ball run episode 3". The art comes up at once, then the one source to get, already in focus.
 @MainActor
 final class AskModel: ObservableObject {
-    enum Stage: Equatable { case idle, finding, found, missed, needsSeason }
+    enum Stage: Equatable { case idle, finding, choosing, found, missed, needsSeason }
 
     @Published var stage: Stage = .idle
     @Published var heard = ""
     @Published var item: MediaItem?
     @Published var request: SourcesRequest?
     @Published var sources: SourcesModel?
+    /// Titles that share the name, when the words did not settle it.
+    @Published var choices: [MediaItem] = []
+    private var cmd: VoiceCommand?
 
     func ask(_ text: String) async {
         let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let cmd = VoiceCommand(parsing: said, forceAdd: true)
         guard !cmd.title.isEmpty else { return }
         heard = said
-        withAnimation(TV.spring) { stage = .finding; item = nil; sources = nil; request = nil }
+        self.cmd = cmd
+        withAnimation(TV.spring) { stage = .finding; item = nil; sources = nil; request = nil; choices = [] }
         // the full answer starts now; the title lands first so the art can come up
         let full = Task { await SmartGet.get(said: said, cmd) }
         guard let r = await SmartGet.resolve(said: said, cmd) else {
             full.cancel()
             withAnimation(TV.spring) { stage = .missed }
+            return
+        }
+        if !r.alternatives.isEmpty {
+            full.cancel()
+            withAnimation(TV.spring) { choices = [r.item] + r.alternatives; stage = .choosing }
             return
         }
         withAnimation(.easeInOut(duration: 0.5)) { item = r.item }
@@ -42,6 +51,22 @@ final class AskModel: ObservableObject {
     }
 }
 
+extension AskModel {
+    /// One of the same-name titles was picked: on to its sources (or its seasons, for a show with none named).
+    func choose(_ picked: MediaItem) async {
+        withAnimation(.easeInOut(duration: 0.5)) { item = picked; choices = []; stage = .finding }
+        if picked.isShow && cmd?.season == nil && cmd?.wholeSeries != true {
+            withAnimation(TV.spring) { stage = .needsSeason }
+            return
+        }
+        let req = SourcesRequest(item: picked, season: picked.isShow ? cmd?.season : nil, episode: picked.isShow ? cmd?.episode : nil)
+        request = req
+        let model = SourcesModel(request: req)
+        await model.load()
+        withAnimation(TV.spring) { sources = model; stage = .found }
+    }
+}
+
 struct AskView: View {
     @StateObject private var model = AskModel()
     @EnvironmentObject private var router: TVRouter
@@ -55,7 +80,7 @@ struct AskView: View {
         ZStack {
             HouseBackdrop(item: model.item, dim: model.item == nil ? 0 : 0.25)
             if model.item == nil {
-                StagePool(strength: 0.8).frame(width: 1200, height: 700).offset(y: 40)
+                LampDrift(searching: model.stage == .finding).transition(.opacity)
             }
             VStack(alignment: .leading, spacing: 30) {
                 Spacer(minLength: 0)
@@ -66,10 +91,10 @@ struct AskView: View {
         }
         }
         // the system search field: focusing it offers "hold the mic to dictate"
-        .searchable(text: $text, placement: .automatic, prompt: "Ask Dionysus")
+        .searchable(text: $router.askText, placement: .automatic, prompt: "Ask Dionysus")
         // that keyboard has no submit key, so a pause is the submit: dictation lands all at once
-        .task(id: text) {
-            let t = text.trimmingCharacters(in: .whitespaces)
+        .task(id: router.askText) {
+            let t = router.askText.trimmingCharacters(in: .whitespaces)
             guard t.count >= 3, t != asked else { return }
             try? await Task.sleep(for: .milliseconds(1100))
             guard !Task.isCancelled else { return }
@@ -77,13 +102,10 @@ struct AskView: View {
             await model.ask(t)
         }
         .onSubmit(of: .search) {
-            let t = text.trimmingCharacters(in: .whitespaces)
+            let t = router.askText.trimmingCharacters(in: .whitespaces)
             guard t.count >= 3, t != asked else { return }
             asked = t
             Task { await model.ask(t) }
-        }
-        .onAppear {
-            if let a = router.debugAsk { router.debugAsk = nil; Task { await model.ask(a) } }
         }
         .onChange(of: model.stage) { _, s in if s == .found { focus = .get } }
     }
@@ -101,9 +123,29 @@ struct AskView: View {
         case .finding:
             VStack(alignment: .leading, spacing: 20) {
                 if let item = model.item { TitleMark(item: item, maxWidth: 680, maxHeight: 200) }
-                Text("\u{201C}\(model.heard)\u{201D}").font(.system(size: 28, weight: .medium)).foregroundStyle(Theme.ink2)
-                RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.07)).frame(maxWidth: 1100).frame(height: 150)
-                    .phaseAnimator([0.45, 1]) { v, p in v.opacity(p) } animation: { _ in .easeInOut(duration: 0.8) }
+                Text("\u{201C}\(model.heard)\u{201D}").font(.system(size: 34, weight: .semibold)).foregroundStyle(Theme.ink)
+            }
+            .transition(.opacity)
+        case .choosing:
+            VStack(alignment: .leading, spacing: 26) {
+                Text("Which one?").font(.system(size: 52, weight: .bold)).foregroundStyle(Theme.ink)
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 44) {
+                        ForEach(model.choices) { c in
+                            VStack(alignment: .leading, spacing: 14) {
+                                Button { Task { await model.choose(c) } } label: { PosterCard(item: c, width: 220) }
+                                    .buttonStyle(LitCardStyle())
+                                Text(c.title).font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                                Text([c.isShow ? "Show" : "Movie", c.year].filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                                    .font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.lamp)
+                            }
+                            .frame(width: 220, alignment: .leading)
+                        }
+                    }
+                    .padding(.vertical, 30)
+                }
+                .scrollClipDisabled()
+                .focusSection()
             }
             .transition(.opacity)
         case .found:

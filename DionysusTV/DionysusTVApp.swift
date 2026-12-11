@@ -36,6 +36,8 @@ final class TVRouter: ObservableObject {
     @Published var searchText: String = ""
     /// DEBUG -ask "<words>": runs a request at launch, for screenshots.
     @Published var debugAsk: String?
+    /// What is in Ask's field. Kept here so it survives the tab rebuilding its view.
+    @Published var askText: String = ""
 
     init() {
         #if DEBUG
@@ -99,7 +101,7 @@ final class TVRouter: ObservableObject {
             }
         }
         if let q = value("-q") { searchText = q; tab = .search }
-        if let a = value("-ask") { debugAsk = a; tab = .ask }
+        if let a = value("-ask") { askText = a; tab = .ask }
         if args.contains("-askIdle") { tab = .ask }
         // -sources tv:<id>:<season>:<episode> or movie:<id>
         if let v = value("-sources") {

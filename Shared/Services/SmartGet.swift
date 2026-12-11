@@ -8,6 +8,8 @@ struct SmartGetResult {
     let wholeSeries: Bool
     let needsSeason: Bool
     var episodeCount: Int? = nil
+    /// Other titles with the same name (Dune 2021, Dune 1984); empty when the words were clear.
+    var alternatives: [MediaItem] = []
     var torrents: [Torrent] = []
     var pick: SmartPick?
 }
@@ -20,6 +22,16 @@ enum SmartGet {
         let posterPath: String?; let backdropPath: String?; let overview: String?; let vote: Double?
         let season: Int?; let episode: Int?; let wholeSeries: Bool?
         let seasons: [SeasonInfo]?
+        let alternatives: [Alt]?
+    }
+    private struct Alt: Decodable {
+        let tmdbId: Int; let mediaType: String; let title: String; let year: String?
+        let posterPath: String?; let backdropPath: String?; let overview: String?; let vote: Double?
+        var media: MediaItem {
+            mediaType == "tv"
+                ? .tvShow(TVShow(id: tmdbId, name: title, overview: overview ?? "", posterPath: posterPath, backdropPath: backdropPath, voteAverage: vote ?? 0, firstAirDate: year))
+                : .movie(Movie(id: tmdbId, title: title, overview: overview ?? "", posterPath: posterPath, backdropPath: backdropPath, voteAverage: vote ?? 0, releaseDate: year))
+        }
     }
     private struct SeasonInfo: Decodable { let number: Int; let episodes: Int? }
     private struct Reply: Decodable { let item: Item?; let needsSeason: Bool?; let sources: [Torrent]?; let pick: SmartPick? }
@@ -46,6 +58,7 @@ enum SmartGet {
             ? .tvShow(TVShow(id: i.tmdbId, name: i.title, overview: i.overview ?? "", posterPath: i.posterPath, backdropPath: i.backdropPath, voteAverage: i.vote ?? 0, firstAirDate: i.year))
             : .movie(Movie(id: i.tmdbId, title: i.title, overview: i.overview ?? "", posterPath: i.posterPath, backdropPath: i.backdropPath, voteAverage: i.vote ?? 0, releaseDate: i.year))
         return SmartGetResult(item: media, season: i.season, episode: i.episode, wholeSeries: i.wholeSeries ?? false,
-                              needsSeason: r.needsSeason ?? false, episodeCount: i.seasons?.first { $0.number == i.season }?.episodes, torrents: r.sources ?? [], pick: r.pick)
+                              needsSeason: r.needsSeason ?? false, episodeCount: i.seasons?.first { $0.number == i.season }?.episodes,
+                              alternatives: (i.alternatives ?? []).map(\.media), torrents: r.sources ?? [], pick: r.pick)
     }
 }

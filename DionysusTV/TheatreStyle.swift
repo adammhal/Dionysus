@@ -241,3 +241,28 @@ extension MediaItem {
         return parts.joined(separator: "   ·   ")
     }
 }
+
+/// The TV's answer to the watch orb: soft pools of lamp light drifting in the dark.
+/// Waiting, they move slowly; searching, they quicken, gather toward the middle and brighten.
+struct LampDrift: View {
+    var searching = false
+
+    var body: some View {
+        TimelineView(.animation) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate * (searching ? 0.55 : 0.16)
+            let pull = searching ? 0.45 : 1.0
+            ZStack {
+                StagePool(strength: searching ? 1.1 : 0.75).frame(width: 1100, height: 700)
+                    .offset(x: 420 * pull * cos(t * 0.9), y: 150 * pull * sin(t * 1.3))
+                StagePool(strength: searching ? 0.9 : 0.55).frame(width: 900, height: 600)
+                    .offset(x: -460 * pull * cos(t * 0.7 + 2), y: 170 * pull * sin(t * 1.1 + 1))
+                StagePool(strength: searching ? 0.8 : 0.45).frame(width: 760, height: 520)
+                    .offset(x: 260 * pull * sin(t * 1.2 + 4), y: -210 * pull * cos(t * 0.8 + 3))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .animation(.easeInOut(duration: 1.2), value: searching)
+        .allowsHitTesting(false)
+        .ignoresSafeArea()
+    }
+}

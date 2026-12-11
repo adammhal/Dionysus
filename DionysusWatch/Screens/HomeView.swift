@@ -9,21 +9,7 @@ struct HomeView: View {
         VStack(spacing: 12) {
             Spacer(minLength: 0)
             TextFieldLink(prompt: Text("Add Game of Thrones")) {
-                ZStack {
-                    Circle().fill(Theme.wine.gradient)
-                        .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 1))
-                        .shadow(color: Theme.wine.opacity(0.55), radius: pulse ? 18 : 8)
-                        .scaleEffect(state.thinking && pulse ? 1.06 : 1)
-                    if state.thinking {
-                        GrapeMark(color: .white).frame(width: 46, height: 46)
-                            .opacity(pulse ? 1 : 0.55)
-                            .transition(.scale.combined(with: .opacity))
-                    } else {
-                        Image(systemName: "mic.fill").font(.system(size: 38, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
+                Orb(searching: state.thinking)
                 .frame(width: 104, height: 104)
                 .contentShape(Circle())
             } onSubmit: { text in
@@ -42,6 +28,7 @@ struct HomeView: View {
         .background {
             ZStack { Color.black; StagePool(strength: 0.9).frame(width: 250, height: 170) }.ignoresSafeArea()
         }
+        .overlay { OrbOpening(item: state.opening) }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 GrapeMark(color: Theme.lamp).frame(width: 20, height: 20).accessibilityLabel("Dionysus")
