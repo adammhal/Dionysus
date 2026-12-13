@@ -554,7 +554,15 @@ struct V1KeyPress: ButtonStyle {
             configuration.label
                 .foregroundStyle(focused ? Color.black : Color.white)
                 .background {
-                    RoundedRectangle(cornerRadius: corner, style: .continuous).fill(solid).opacity(focused ? 1 : 0)
+                    // mostly solid, so focus reads across the room, but the glass still shows through and keeps
+                    // its sheen along the top edge
+                    let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    ZStack {
+                        shape.fill(solid.opacity(0.78))
+                        shape.fill(LinearGradient(colors: [.white.opacity(0.28), .clear], startPoint: .top, endPoint: .center))
+                        shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1.5)
+                    }
+                    .opacity(focused ? 1 : 0)
                 }
                 .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 16, y: 10)
                 .scaleEffect(configuration.isPressed ? 1.04 : (focused ? 1.1 : 1))
