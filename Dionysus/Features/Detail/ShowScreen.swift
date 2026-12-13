@@ -123,6 +123,12 @@ struct ShowScreen: View {
     @State private var drag: DragState?
     @State private var placed = false
     @State private var pointerEnd: Task<Void, Never>?
+    /// The show body's height now, and at rest (3-line overview), which anchors it above the divider.
+    @State private var bodyH: CGFloat = 220
+    @State private var restH: CGFloat = 220
+    /// A vertical drag owns the gesture: the episode rows hold still and keep their episode.
+    @State private var vLock = false
+    @State private var spotAtDrag: [Int: Int] = [:]
 
     struct DragState { var y: CGFloat; var off: CGFloat; var list: Bool; var axis: Axis? }
 
@@ -134,12 +140,12 @@ struct ShowScreen: View {
             let showY = min(0, ph.y - ph.at(.mini))
             ZStack(alignment: .topLeading) {
                 P.floor
-                art(width: g.size.width).offset(y: showY)
+                art(width: g.size.width, height: bodyTop + 170).offset(y: showY)
                 DotFieldView(stage: stage, spacing: 22, clearReach: 10, clearFloor: 0, reach: 34)
                 showPane(width: g.size.width, safe: safe).offset(y: showY)
                 picker(size: g.size, safe: safe)
                     .offset(y: ph.y)
-                if ph.stop == .tuck { more.offset(y: showY).transition(.opacity) }
+                more.offset(y: showY + bodyTop + bodyH + 26).allowsHitTesting(ph.stop == .tuck)
             }
             .coordinateSpace(name: "stage")
             .onAppear { layout(g.size) }
@@ -193,9 +199,12 @@ struct ShowScreen: View {
 
     // MARK: the show
 
-    private func art(width: CGFloat) -> some View {
-        ArtFill(url: tmdbURL(model.item.backdropPath, "w1280"), height: P.art)
-            .frame(width: width, height: P.art).clipped()
+    /// The show's words sit just above the divider's middle stop on any phone, so there is no gap above the picker.
+    private var bodyTop: CGFloat { max(P.bodyTop * 0.6, ph.at(.mini) - restH - 30) }
+
+    private func art(width: CGFloat, height: CGFloat) -> some View {
+        ArtFill(url: tmdbURL(model.item.backdropPath, "w1280"), height: height)
+            .frame(width: width, height: height).clipped()
             .overlay {
                 LinearGradient(stops: [.init(color: P.floor.opacity(0.15), location: 0), .init(color: P.floor.opacity(0.1), location: 0.4),
                                        .init(color: P.floor.opacity(0.85), location: 0.8), .init(color: P.floor, location: 1)],
@@ -219,7 +228,11 @@ struct ShowScreen: View {
         }
         .padding(.horizontal, 22)
         .frame(width: width, alignment: .leading)
-        .offset(y: P.bodyTop)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            bodyH = h
+            if ph.stop != .tuck { restH = h }
+        }
+        .offset(y: bodyTop)
         .contentShape(Rectangle())
         .onTapGesture { if ph.stop == .tuck { ph.snap(.mini) } }
     }
@@ -261,15 +274,19 @@ struct ShowScreen: View {
     private var more: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Cast and Crew").font(.system(size: 15, weight: .bold)).foregroundStyle(V12.ink)
+                .popIn(ph.stop == .tuck, delay: 0.12)
+                .clears("cast", stage, on: ph.stop == .tuck)
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 14) {
-                    ForEach(model.extras.cast.prefix(20)) { c in
+                    ForEach(Array(model.extras.cast.prefix(20).enumerated()), id: \.element.id) { i, c in
                         VStack(spacing: 6) {
                             Pic(url: tmdbURL(c.profilePath, "w185"), fill: Color.white.opacity(0.06))
                                 .frame(width: 76, height: 76).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             Text(c.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(V12.ink).lineLimit(1)
                         }
                         .frame(width: 76)
+                        // each face bounces in, left to right, once the description has opened
+                        .popIn(ph.stop == .tuck, delay: 0.18 + 0.045 * Double(min(i, 8)), dx: -14)
                     }
                 }
                 .padding(.horizontal, 22)
@@ -278,7 +295,6 @@ struct ShowScreen: View {
             .padding(.horizontal, -22)
         }
         .padding(.horizontal, 22)
-        .padding(.top, 640)
     }
 
     // MARK: the picker
@@ -325,7 +341,10 @@ struct ShowScreen: View {
                     ph.hold()
                 }
                 guard var d = drag else { return }
-                if d.axis == nil { d.axis = abs(v.translation.height) > abs(v.translation.width) ? .vertical : .horizontal; drag = d }
+                if d.axis == nil {
+                    d.axis = abs(v.translation.height) > abs(v.translation.width) ? .vertical : .horizontal; drag = d
+                    if d.axis == .vertical { spotAtDrag = spot; vLock = true }
+                }
                 stage.pointer = v.location
                 guard d.axis == .vertical else { return }
                 let dy = v.translation.height
@@ -347,6 +366,11 @@ struct ShowScreen: View {
             }
             .onEnded { v in
                 let d = drag; drag = nil
+                if vLock {
+                    vLock = false
+                    // a vertical drag never moves an episode row, even by the few points before it locked
+                    if spot != spotAtDrag { spot = spotAtDrag }
+                }
                 pointerEnd?.cancel()
                 pointerEnd = Task { try? await Task.sleep(for: .milliseconds(900)); if !Task.isCancelled { stage.pointer = nil } }
                 guard let d, d.axis == .vertical else { return }
@@ -369,10 +393,11 @@ struct ShowScreen: View {
         let rot = -u * 14 - (1 - ease) * (u < 0 ? -1 : u > 0 ? 1 : 0) * 75
         let sc = 1 - 0.09 * min(2, a)
         var op = (1 - 0.34 * min(2, a)) * (a < 0.5 ? 1 : ease)
-        if a > 2.6 { op = 0 }
+        // far rows fade out over the last stretch instead of vanishing, so seasons roll in and out
+        if a > 2 { op *= max(0, 1 - (a - 2) / 0.6) }
         let here = i == ph.focused
         return SeasonRow(season: s, episodes: model.episodes[s.number] ?? [], fallback: model.item.backdropPath,
-                         wheel: ph.wheel, here: here, stage: stage, spot: spotBinding(s.number),
+                         wheel: ph.wheel, here: here, visible: op > 0.08, locked: vLock, stage: stage, spot: spotBinding(s.number),
                          tap: { e in
                              if ph.stop == .full && !here { ph.setWheel(true); ph.settleWheel(to: i); return }
                              openSources(season: s.number, episode: e.episodeNumber)
@@ -411,6 +436,8 @@ private struct SeasonRow: View {
     let fallback: String?
     let wheel: Bool
     let here: Bool
+    let visible: Bool
+    let locked: Bool
     let stage: FieldStage
     @Binding var spot: Int?
     let tap: (Episode) -> Void
@@ -442,8 +469,9 @@ private struct SeasonRow: View {
         HStack(spacing: 10) {
             poster.frame(width: 20, height: 30).clipShape(RoundedRectangle(cornerRadius: 4))
             Text("Season \(season.number)").font(.system(size: 18, weight: .bold)).foregroundStyle(V12.ink)
-                .clears(here && !wheel ? "hd\(season.number)" : nil, stage)
+                .clears("hd\(season.number)", stage, on: visible && !wheel)
             Text("\(episodes.isEmpty ? season.episodeCount : episodes.count) episodes").font(.system(size: 13)).foregroundStyle(V12.ink3)
+                .clears("sub\(season.number)", stage, on: visible && !wheel)
         }
         .padding(.leading, P.inset).frame(height: 30)
     }
@@ -455,6 +483,7 @@ private struct SeasonRow: View {
             Text("SEASON").font(.system(size: 10, weight: .bold)).tracking(1.4).foregroundStyle(V12.ink3)
             Text("\(season.number)").font(.system(size: 34, weight: .heavy)).foregroundStyle(V12.ink)
         }
+        .clears("tag\(season.number)", stage, on: visible && wheel)
         .frame(width: 70, height: P.card.height, alignment: .leading)
     }
 
@@ -462,7 +491,8 @@ private struct SeasonRow: View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(Array(episodes.enumerated()), id: \.element.id) { i, e in
-                    EpisodeCell(episode: e, fallback: fallback, season: season.number, index: i, here: here, wheel: wheel, stage: stage)
+                    EpisodeCell(episode: e, fallback: fallback, season: season.number, index: i, here: here, wheel: wheel,
+                                visible: visible && abs(i - (spot ?? 0)) <= 2, stage: stage)
                         .onTapGesture { tap(e) }
                         .id(i)
                 }
@@ -472,6 +502,7 @@ private struct SeasonRow: View {
         }
         .scrollTargetBehavior(.viewAligned)
         .scrollPosition(id: $spot, anchor: .leading)
+        .scrollDisabled(locked)
         .contentMargins(.leading, P.inset, for: .scrollContent)
         .contentMargins(.trailing, 22, for: .scrollContent)
         .scrollIndicators(.hidden)
@@ -486,6 +517,7 @@ private struct EpisodeCell: View {
     let index: Int
     let here: Bool
     let wheel: Bool
+    let visible: Bool
     let stage: FieldStage
 
     var body: some View {
@@ -499,8 +531,10 @@ private struct EpisodeCell: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames["\(season)-\(index)"] = $0 }
             Text(episode.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(V12.ink).lineLimit(1)
+                .clears("n\(season)-\(index)", stage, on: visible)
                 .padding(.top, 9)
             Text(episode.overview ?? "").font(.system(size: 12)).foregroundStyle(V12.ink3).lineLimit(2)
+                .clears("o\(season)-\(index)", stage, on: visible)
                 .padding(.top, 3)
         }
         .frame(width: P.card.width, alignment: .leading)
@@ -518,11 +552,18 @@ private struct EpisodeCell: View {
 
 private extension View {
     /// Registers this text's rect, padded 7 pt, so the field clears the dots under it.
-    func clears(_ key: String?, _ stage: FieldStage) -> some View {
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")).insetBy(dx: -7, dy: -7) } action: { r in
-            guard let key else { return }
+    func clears(_ key: String, _ stage: FieldStage, on: Bool = true) -> some View {
+        onGeometryChange(for: CGRect?.self) { on ? $0.frame(in: .named("stage")).insetBy(dx: -7, dy: -7) : nil } action: { r in
             stage.text[key] = r
         }
+    }
+
+    /// Bounces in after `delay` when `on`, from a little smaller and offset, with a fade; leaves at once.
+    func popIn(_ on: Bool, delay: Double, dx: CGFloat = 0) -> some View {
+        opacity(on ? 1 : 0)
+            .scaleEffect(on ? 1 : 0.86, anchor: .leading)
+            .offset(x: on ? 0 : dx, y: on ? 0 : 10)
+            .animation(on ? .spring(response: 0.42, dampingFraction: 0.62).delay(delay) : .smooth(duration: 0.14), value: on)
     }
 }
 
