@@ -33,6 +33,10 @@ final class TVRouter: ObservableObject {
     @Published var tab: TVTab = .home
     @Published var openDetail: MediaItem?
     @Published var openSources: SourcesRequest?
+    /// Full-screen trailer for a title (v1.6 item 17).
+    @Published var trailer: MediaItem?
+    /// Play a title or an episode (the player, spec v1.5).
+    @Published var play: PlayRequest?
     @Published var searchText: String = ""
     /// DEBUG -ask "<words>": runs a request at launch, for screenshots.
     @Published var debugAsk: String?
@@ -140,5 +144,7 @@ struct TVRootView: View {
         .onPlayPauseCommand { withAnimation(TV.spring) { router.tab = .ask } }
         .tint(Theme.lamp)
         .fullScreenCover(item: $router.openSources) { SourcesView(request: $0) }
+        .fullScreenCover(item: $router.trailer) { TrailerView(item: $0) }
+        .fullScreenCover(item: $router.play) { PlayerHost(request: $0) }
     }
 }
