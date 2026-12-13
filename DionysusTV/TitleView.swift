@@ -48,7 +48,7 @@ final class TitleModel: ObservableObject {
 }
 
 struct TitleView: View {
-    enum Spot: Hashable { case resume, episodes, sources, source(Int), all, card(season: Int, episode: Int), dPlay, dSources, person(Int) }
+    enum Spot: Hashable { case resume, episodes, sources, trailer, source(Int), all, card(season: Int, episode: Int), dPlay, dSources, person(Int) }
 
     @StateObject private var model: TitleModel
     @EnvironmentObject private var router: TVRouter
@@ -64,6 +64,9 @@ struct TitleView: View {
     @State private var tint = Theme.lamp
     @State private var panel = false
     @State private var panelSources: SourcesModel?
+    /// v1.6: no playable release means no Play (grey, focus skips it, focus starts on Trailer).
+    @State private var release: ReleaseStatus.State = .unknown
+    @State private var hasTrailer = false
     /// The episode detail (v1.1), when an episode is held.
     struct Lift { let season: Int; let index: Int; let episode: Episode; let from: LiftFrom }
     @State private var lift: Lift?
@@ -134,7 +137,12 @@ struct TitleView: View {
             withAnimation(.smooth(duration: 0.6)) { tint = c }
         }
         .task {
+            hasTrailer = await TrailerService.key(for: model.item) != nil
+            await focusTrailer()
+        }
+        .task {
             await model.load()
+            await checkRelease()
             #if DEBUG
             // -seasons <season> <episode>: land in the wheel at launch, for the simulator
             let a = ProcessInfo.processInfo.arguments
@@ -193,17 +201,51 @@ struct TitleView: View {
             Text(model.item.underlyingMedia.overview).font(.system(size: 26)).foregroundStyle(V1.ink2).lineLimit(3)
                 .frame(maxWidth: 900, alignment: .leading)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["overview"] = $0 }
+            if let note = releaseNote {
+                Text(note).font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.lamp)
+            }
             V1ActionRow(label: resumeLabel, tint: tint, panel: $panel, sources: panelSources,
+                        playable: playable,
                         play: { play(season: resumeSeason, episode: spot[resumeSeason] ?? 0) },
                         all: { if let r = panelSources?.request { router.openSources = r } },
+                        trailer: hasTrailer ? { router.trailer = model.item } : nil,
                         focus: $focus, stage: stage)
             .padding(.top, 8)
         }
         .padding(.leading, V1.margin).padding(.bottom, 120)
         .focusSection()
-        .defaultFocus($focus, .resume)
+        .defaultFocus($focus, playable || !hasTrailer ? .resume : .trailer)
         // the seasons sit a screen below, out of the focus engine's reach: down slides them in, then focuses
         .onMoveCommand { if $0 == .down, !panel, model.item.isShow { enterSeasons() } }
+    }
+
+    private var playable: Bool { if case .coming = release { return false }; return release != .theatres }
+    /// A future date first, in lamp gold (v1.6 item 16); "In theatres" when that is all there is.
+    private var releaseNote: String? {
+        switch release {
+        case .coming(let d?): return d.formatted(.dateTime.month(.wide).day().year())
+        case .theatres: return "In theatres"
+        default: return nil
+        }
+    }
+
+    private func checkRelease() async {
+        let s = resumeSeason, i = spot[s] ?? 0
+        let ep = model.episodes[s]?[safe: i]
+        let r = await ReleaseStatus.of(model.item, season: model.item.isShow ? s : nil,
+                                       episode: model.item.isShow ? (ep?.episodeNumber ?? i + 1) : nil, airDate: ep?.airDate)
+        withAnimation(V1.fade) { release = r }
+        // nothing to play: focus starts on the trailer (v1.6 item 16), unless the user has already moved on
+        await focusTrailer()
+    }
+
+    /// The trailer key may arrive after the release check, and a brand-new key takes a frame to be focusable.
+    private func focusTrailer() async {
+        guard !playable, hasTrailer else { return }
+        for wait in [60, 200] {
+            try? await Task.sleep(for: .milliseconds(wait))
+            if [nil, .resume, .sources].contains(focus) { focus = .trailer }
+        }
     }
 
     /// Until watch state syncs from the server, resume is the first episode of the first season.
@@ -448,9 +490,11 @@ struct TitleView: View {
         // the player comes with its own design round; until then a click opens the episode's sources
         if model.item.isShow {
             let ep = model.episodes[season]?[safe: episode]
-            router.openSources = SourcesRequest(item: model.item, season: season, episode: ep?.episodeNumber ?? episode + 1)
+            if let d = ReleaseStatus.day(ep?.airDate), d > Date() { return }
+            router.play = PlayRequest(item: model.item, season: season, episode: ep?.episodeNumber ?? episode + 1)
         } else {
-            router.openSources = SourcesRequest(item: model.item, season: nil, episode: nil)
+            guard playable else { return }
+            router.play = PlayRequest(item: model.item, season: nil, episode: nil)
         }
     }
 }
@@ -516,8 +560,10 @@ struct V1ActionRow: View {
     let tint: Color
     @Binding var panel: Bool
     let sources: SourcesModel?
+    var playable = true
     let play: () -> Void
     let all: () -> Void
+    var trailer: (() -> Void)? = nil
     var focus: FocusState<TitleView.Spot?>.Binding
     let stage: FieldStage
     @Namespace private var ns
@@ -533,10 +579,21 @@ struct V1ActionRow: View {
                 }
                 .v1Key(primary: true, tint: tint, corner: r)
                 .focused(focus, equals: .resume)
-                .disabled(panel)
+                // not released: grey, and disabled so focus skips it
+                .disabled(panel || !playable)
+                .opacity(playable ? 1 : 0.38)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.resume] = $0 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { resumeWidth = $0 }
-                Color.clear.frame(width: h, height: h)
+                // the Sources key's own size (the system glass adds its insets), so the trailer key never overlaps it
+                Color.clear.frame(width: keyWidth, height: h)
+                if let trailer {
+                    Button(action: trailer) {
+                        Image(systemName: "film").font(.system(size: 29, weight: .semibold)).keyInk().frame(width: h, height: h)
+                    }
+                    .v1Key(primary: false, tint: tint, corner: r)
+                    .focused(focus, equals: .trailer)
+                    .disabled(panel)
+                }
             }
             .opacity(panel ? 0.25 : 1).scaleEffect(panel ? 0.97 : 1, anchor: .leading)
             .animation(.bouncy(duration: 0.45), value: panel)
@@ -548,6 +605,7 @@ struct V1ActionRow: View {
 
     /// The key sits right of Resume; the open panel keeps its right edge there and grows up and to the left.
     @State private var resumeWidth: CGFloat = 300
+    @State private var keyWidth: CGFloat = 76
     private var keyX: CGFloat { panel ? max(-60, resumeWidth + 16 + h - 600) : resumeWidth + 16 }
 
     @ViewBuilder private var keyOrPanel: some View {
@@ -567,6 +625,7 @@ struct V1ActionRow: View {
                     Image(systemName: "list.bullet").font(.system(size: 29, weight: .semibold)).keyInk().frame(width: h, height: h)
                 }
                 .v1Key(primary: false, tint: tint, corner: r, id: "src", in: ns)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keyWidth = $0 }
                 .focused(focus, equals: .sources)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.sources] = $0 }
             }
@@ -624,7 +683,7 @@ extension View {
         if #available(tvOS 26.0, *) {
             let shaped = self.buttonBorderShape(.roundedRectangle(radius: corner))
             let styled = Group {
-                if primary { shaped.buttonStyle(.glassProminent).tint(tint.opacity(0.85)) } else { shaped.buttonStyle(.glass) }
+                if primary { shaped.buttonStyle(.glassProminent).tint(tint.opacity(0.85)) } else { shaped.buttonStyle(.glass).tint(.white) }
             }
             if let id, let ns { styled.glassEffectID(id, in: ns) } else { styled }
         } else {
@@ -694,7 +753,7 @@ struct V1RowPress: ButtonStyle {
 struct V1GlassContainer<C: View>: View {
     @ViewBuilder let content: () -> C
     var body: some View {
-        if #available(tvOS 26.0, iOS 26.0, *) { GlassEffectContainer(spacing: 16) { content() } } else { content() }
+        if #available(tvOS 26.0, iOS 26.0, *) { GlassEffectContainer(spacing: 0) { content() } } else { content() }
     }
 }
 

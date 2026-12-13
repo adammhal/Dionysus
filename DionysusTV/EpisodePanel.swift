@@ -105,7 +105,7 @@ struct EpisodePanel: View {
             lifts
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
-        .defaultFocus(focus, .dPlay)
+        .defaultFocus(focus, aired ? .dPlay : .dSources)
         .onAppear { rim.open(card: from.still) }
         .onChange(of: closing) { _, c in if c { rim.close(card: from.still) } else { rim.reopen() } }
     }
@@ -212,7 +212,9 @@ struct EpisodePanel: View {
     /// The facts, each on its own with room round it: no separator dots.
     private var meta: some View {
         HStack(spacing: 40) {
-            if let a = extras?.air, a.count >= 4 { Text(String(a.prefix(4))) }
+            if !aired, let d = ReleaseStatus.day(episode.airDate) {
+                Text(d.formatted(.dateTime.month(.wide).day().year())).foregroundStyle(Theme.lamp)
+            } else if let a = extras?.air, a.count >= 4 { Text(String(a.prefix(4))) }
             if let r = extras?.runtime ?? episode.runtime { Text("\(r) min") }
             if let v = extras?.vote, v > 0 { Label(String(format: "%.1f", v), systemImage: "star.fill").labelStyle(StarLabel()) }
             if let d = extras?.director { Text("Directed by \(d)").foregroundStyle(V1.ink3).lineLimit(1) }
@@ -242,6 +244,8 @@ struct EpisodePanel: View {
         }
     }
 
+    private var aired: Bool { (ReleaseStatus.day(episode.airDate) ?? .distantPast) <= Date() }
+
     private var actions: some View {
         HStack(spacing: 16) {
             Button(action: play) {
@@ -250,6 +254,8 @@ struct EpisodePanel: View {
             }
             .v1Key(primary: true, tint: tint, corner: 21)
             .focused(focus, equals: .dPlay)
+            // not aired yet: grey, and focus skips it (v1.6 item 1)
+            .disabled(!aired).opacity(aired ? 1 : 0.38)
             Button(action: allSources) {
                 Label("Sources", systemImage: "list.bullet").font(.system(size: 29, weight: .semibold)).keyInk()
                     .padding(.horizontal, 36).frame(height: 76)

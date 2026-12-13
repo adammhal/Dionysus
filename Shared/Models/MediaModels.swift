@@ -250,9 +250,11 @@ struct Episode: Codable, Identifiable, Hashable {
     var overview: String? = nil
     var stillPath: String? = nil
     var runtime: Int? = nil
+    var airDate: String? = nil
 
      enum CodingKeys: String, CodingKey {
         case id, name
+        case airDate = "air_date"
         case episodeNumber = "episode_number"
         case seasonNumber = "season_number"
         case overview, runtime
