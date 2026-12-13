@@ -94,7 +94,9 @@ enum PlayResolve {
 
     /// `progress` goes 0 to 1 through the steps, for the sphere's swell on a cold start.
     static func run(_ req: PlayRequest, progress: @escaping @MainActor (Double) -> Void) async throws -> Resolved {
-        var body: [String: Any] = ["said": "play \(req.item.title)", "title": req.item.title]
+        // the exact title, by id: the server does not guess by name
+        var body: [String: Any] = ["said": "play \(req.item.title)", "title": req.item.title,
+                                   "tmdb_id": req.item.id, "media_type": req.item.isShow ? "tv" : "movie"]
         if let s = req.season { body["season"] = s }
         if let e = req.episode { body["episode"] = e }
         if !req.item.isShow, !req.item.year.isEmpty { body["year"] = req.item.year }

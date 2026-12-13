@@ -178,6 +178,14 @@ struct TVRootView: View {
             .zIndex(1)
         }
         }
+        .onAppear {
+            PiPKeeper.shared.reopen = { r in router.play = r }
+            PiPKeeper.shared.closeScreen = {
+                router.playStage?.handOff(false)
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { router.play = nil }
+            }
+        }
     }
 
     private var tabs: some View {

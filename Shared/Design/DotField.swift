@@ -27,8 +27,10 @@ final class DotField {
     private var dots: [Dot] = []
     /// Where every dot is right now, for a hand-off (the player's sphere is made of the page's own dots).
     func positions() -> [CGPoint] { dots.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) } }
-    /// While handing off, the page's own dots go dark: they are the ones flying away.
+    /// While handing off, the page's own dots fade out (the 420 in the sphere are theirs); coming home, the whole
+    /// field fades back in while those 420 fly to their places.
     var gone = false
+    private var presence: Double = 1
     private var last: Date?
     private var size: CGSize = .zero
     private var buckets = [Path](repeating: Path(), count: 17)
@@ -107,7 +109,9 @@ final class DotField {
 
     func draw(in ctx: inout GraphicsContext) {
         if size != ctx.clipBoundingRect.size { build(ctx.clipBoundingRect.size) }
-        if gone { return }
+        presence += ((gone ? 0 : 1) - presence) * (gone ? 0.25 : 0.06)
+        if presence < 0.01 { return }
+        ctx.opacity = presence
         for q in 1..<buckets.count { ctx.fill(buckets[q], with: .color(lamp.opacity(Double(q) / 16))) }
     }
 }

@@ -41,6 +41,10 @@ final class PlaySession: ObservableObject {
     /// The engine's pictures of moments, fetched in the background and kept: the scrub preview and the chapters.
     let thumbs: ThumbStore
     private(set) var resolved: PlayResolve.Resolved?
+    /// A chapter's picture: a little way in (its first frame is often black).
+    nonisolated static func stillTime(_ c: ChapterInfo) -> Double { c.startSeconds + min(30, max(5, c.durationSeconds * 0.15)) }
+    /// The film's collection, for the key that lists episodes on a show.
+    @Published var collection: [Movie] = []
     /// The pick the player opened with: marked in the quality list.
     private(set) var recommended: String?
     private var lang = PlayLang.Facts(language: "en", imdb: nil)
@@ -52,6 +56,7 @@ final class PlaySession: ObservableObject {
     init(_ r: PlayRequest, origin: [CGPoint]) {
         request = r; sync = PlaySync(req: r); dots = PlayDots(origin: origin)
         thumbs = ThumbStore(engine: engine)
+        engine.retainsVideoPipelineWhenBackgrounded = true
     }
 
     func start() async {
@@ -107,7 +112,7 @@ final class PlaySession: ObservableObject {
             guard let self else { return }
             self.chapters = c; self.dots.chapterTimes = c.map(\.startSeconds)
             // the chapter stills are wanted first
-            self.thumbs.first(c.map { $0.startSeconds + 2 })
+            self.thumbs.first(c.map(PlaySession.stillTime))
         }.store(in: &bag)
         // the stream tags follow what the engine actually reads (it learns the size after the first frames)
         engine.$sourceVideoHeight.removeDuplicates().sink { [weak self] h in
@@ -232,6 +237,34 @@ final class PlaySession: ObservableObject {
         Task { await start() }
     }
 
+    /// Another film of the collection.
+    func play(movie m: Movie) {
+        stop()
+        request = PlayRequest(item: .movie(m), season: nil, episode: nil)
+        sync = PlaySync(req: request)
+        phase = .resolving
+        resolved = nil
+        Task { await start() }
+    }
+
+    /// Back after a while away: if the engine let go of the stream, open it again where it was.
+    func recover() async {
+        let lost = engine.state == .idle || engine.errorInfo != nil
+        guard phase == .playing, lost, let r = resolved else { return }
+        let at = dots.engineTime
+        waiting = true
+        defer { waiting = false }
+        var url = URL(string: r.stream.download)
+        // the link may have lapsed: ask Real-Debrid again
+        if (try? await engine.load(url: url!, startPosition: at)) == nil,
+           let s = try? await PlayResolve.open(r.chosen, match: r.match) {
+            url = URL(string: s.download)
+            thumbs.reset(); thumbs.streamURL = url
+            try? await engine.load(url: url!, startPosition: at)
+        }
+        engine.play()
+    }
+
     func stop() {
         sync.update(position: dots.engineTime, duration: engine.duration, playing: false, force: true, final: true)
         sync.close()
@@ -256,7 +289,19 @@ final class PlaySession: ObservableObject {
     }
 
     private func loadEpisodeInfo() {
-        guard request.item.isShow, let s = request.season else { return }
+        if !request.item.isShow {
+            Task {
+                let key = SettingsManager.shared.tmdbApiKey
+                guard let u = URL(string: "https://api.themoviedb.org/3/movie/\(request.item.id)?api_key=\(key)"),
+                      let (d, _) = try? await URLSession.shared.data(from: u),
+                      let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      let c = (j["belongs_to_collection"] as? [String: Any])?["id"] as? Int,
+                      let detail = try? await APIService.shared.fetchCollection(id: c) else { return }
+                collection = detail.parts.sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }
+            }
+            return
+        }
+        guard let s = request.season else { return }
         Task {
             let eps = (try? await APIService.shared.fetchSeasonDetails(tvShowId: request.item.id, seasonNumber: s).episodes) ?? []
             episodes = eps
@@ -359,8 +404,13 @@ struct PlayerHost: View {
     @State private var backdrop = 0.0
 
     let close: () -> Void
+    @EnvironmentObject private var router: TVRouter
+    @Environment(\.scenePhase) private var phase
+
     init(request: PlayRequest, origin: [CGPoint] = [], close: @escaping () -> Void) {
-        _session = StateObject(wrappedValue: PlaySession(request, origin: origin))
+        // back from Picture in Picture: the same session, still playing
+        let held = PiPKeeper.shared.take(request)
+        _session = StateObject(wrappedValue: held ?? PlaySession(request, origin: origin))
         self.close = close
     }
 
@@ -376,7 +426,17 @@ struct PlayerHost: View {
         // the page lets go of everything but its dots: the black comes up over it (v1.4 item 2)
         .background(Color.black.opacity(backdrop).ignoresSafeArea())
         .onAppear { withAnimation(.smooth(duration: 0.7)) { backdrop = 1 } }
-        .task { await session.start() }
+        .task {
+            if PiPKeeper.shared.session === session {
+                // restored from the window: straight to the picture
+                PiPKeeper.shared.stop()
+                withAnimation(.smooth(duration: 0.4)) { picOn = true }
+                poke(); return
+            }
+            await session.start()
+        }
+        // back in the app after a while: reconnect if the stream was let go
+        .onChange(of: phase) { _, p in if p == .active { Task { await session.recover() } } }
         .task { await watchHide() }
         .task { await watchSeek() }
         .onChange(of: session.phase) { _, p in
@@ -389,7 +449,7 @@ struct PlayerHost: View {
                 poke()
             }
         }
-        .onDisappear { session.stop() }
+        .onDisappear { if !PiPKeeper.shared.holds(session) { session.stop() } }
         .onExitCommand { leave() }
         // Play/Pause works wherever focus is, with the bar hidden too; pausing brings everything up
         .onPlayPauseCommand { playPause() }
@@ -557,6 +617,18 @@ struct PlayerHost: View {
 
     private var controls: some View {
         HStack(spacing: 14) {
+            if !session.request.item.isShow, session.collection.count > 1 {
+                Menu {
+                    Section("Collection") {
+                        ForEach(session.collection, id: \.id) { m in
+                            Button { session.play(movie: m) } label: {
+                                if m.id == session.request.item.id { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
+                            }
+                        }
+                    }
+                } label: { keyIcon("square.stack") }
+                    .nativeGlassKey().focused($keyFocus, equals: 0)
+            }
             if session.request.item.isShow {
                 Menu {
                     Section("Season \(session.request.season ?? 1)") {
@@ -587,6 +659,10 @@ struct PlayerHost: View {
                 .pickerStyle(.inline)
             } label: { keyIcon("waveform") }
                 .nativeGlassKey().focused($keyFocus, equals: 2)
+            if PiPKeeper.possible(session.engine) {
+                Button { PiPKeeper.shared.start(session) } label: { keyIcon("pip.enter") }
+                    .nativeGlassKey().focused($keyFocus, equals: 3)
+            }
         }
         .padding(.trailing, 120).padding(.bottom, 200 + liftAmount)
         .frame(width: PW, height: PH, alignment: .bottomTrailing)
@@ -694,11 +770,11 @@ struct PlayerHost: View {
     }
 
     private var chapterPane: some View {
-        HStack(spacing: 24) {
-            ForEach(Array(session.chapters.prefix(12).enumerated()), id: \.offset) { i, c in
+        ScrollView(.horizontal) { LazyHStack(spacing: 24) {
+            ForEach(Array(session.chapters.enumerated()), id: \.offset) { i, c in
                 Button { dots.scrubPos = c.startSeconds; dots.confirm(); closeSheet() } label: {
                     VStack(alignment: .leading, spacing: 10) {
-                        ScrubThumb(store: session.thumbs, seconds: c.startSeconds + 2).frame(width: 250, height: 141).clipShape(RoundedRectangle(cornerRadius: 12))
+                        ScrubThumb(store: session.thumbs, seconds: PlaySession.stillTime(c)).frame(width: 250, height: 141).clipShape(RoundedRectangle(cornerRadius: 12))
                         let generic = c.name.isEmpty || c.name.range(of: #"^(Chapter|Kapitel|Chapitre)?\s*\d+$"#, options: [.regularExpression, .caseInsensitive]) != nil
                         VStack(alignment: .leading, spacing: 4) {
                             Text(clock(c.startSeconds)).foregroundStyle(Theme.lamp).monospacedDigit()
@@ -711,6 +787,9 @@ struct PlayerHost: View {
                 .focused($sheetFocus, equals: .chapter(i))
             }
         }
+        .padding(.vertical, 12) }
+        .scrollClipDisabled()
+        .frame(width: 1680, alignment: .leading)
         .focusSection()
     }
 
@@ -929,6 +1008,7 @@ struct PlayerHost: View {
         // picture fades and the page returns under them
         dots.controlsOn = true
         dots.goHome()
+        router.playStage?.handOff(false)
         withAnimation(.smooth(duration: 0.35)) { picOn = false; controlsShown = false }
         withAnimation(.smooth(duration: 0.7).delay(0.15)) { backdrop = 0 }
         Task { @MainActor in try? await Task.sleep(for: .milliseconds(850)); withTransaction(t) { close() } }
@@ -963,6 +1043,9 @@ final class ThumbStore {
     private var pending = Set<Int>()
     private var failed: [Int: Date] = [:]
     private var worker: Task<Void, Never>?
+    /// A second reader just for what you are scrubbing to, so it never waits behind the background fill.
+    private var scrubber: FrameExtractor?
+    private var scrubWorker: Task<Void, Never>?
     /// The stream link, for the second reader.
     var streamURL: URL?
     init(engine: AetherEngine) { self.engine = engine }
@@ -994,8 +1077,8 @@ final class ThumbStore {
     }
     func first(_ moments: [Double]) { for m in moments.reversed() { want(bucket(m), urgent: true) } }
     func reset() {
-        let old = extractor; Task { await old?.shutdown() }
-        extractor = nil; images = [:]; urgent = []; background = []; pending = []; failed = [:]
+        let old = extractor, old2 = scrubber; Task { await old?.shutdown(); await old2?.shutdown() }
+        extractor = nil; scrubber = nil; images = [:]; urgent = []; background = []; pending = []; failed = [:]
     }
 
     private func want(_ b: Int, urgent u: Bool) {
@@ -1007,28 +1090,50 @@ final class ThumbStore {
             return
         }
         pending.insert(b)
-        if u { urgent.insert(b, at: 0) } else { background.append(b) }
-        run()
+        if u { urgent.insert(b, at: 0); runUrgent() } else { background.append(b); run() }
+    }
+
+    /// The scrub reader: the newest ask first; older asks it has not reached go back to the fill.
+    private func runUrgent() {
+        guard scrubWorker == nil else { return }
+        scrubWorker = Task { [weak self] in
+            while let self, !Task.isCancelled, !self.urgent.isEmpty {
+                let b = self.urgent.removeFirst()
+                if self.urgent.count > 3 { self.background.insert(contentsOf: self.urgent.suffix(from: 3), at: 0); self.urgent = Array(self.urgent.prefix(3)) }
+                if self.scrubber == nil, let url = self.streamURL { self.scrubber = FrameExtractor(url: url) }
+                let cg = await Self.within(6) { [scrubber = self.scrubber] in await scrubber?.thumbnail(at: Double(b) * 10 + 1, maxWidth: 320) }
+                if let cg { self.images[b] = cg } else { self.failed[b] = Date() }
+                self.pending.remove(b)
+            }
+            self?.scrubWorker = nil
+        }
+    }
+
+    /// A picture, or nil if it takes longer than `seconds` (a stuck read never holds the queue).
+    nonisolated static func within(_ seconds: Double, _ work: @escaping @Sendable () async -> CGImage?) async -> CGImage? {
+        await withTaskGroup(of: CGImage?.self) { g in
+            g.addTask { await work() }
+            g.addTask { try? await Task.sleep(for: .seconds(seconds)); return nil }
+            let first = await g.next() ?? nil
+            g.cancelAll()
+            return first
+        }
     }
 
     private func run() {
         guard worker == nil else { return }
         worker = Task { [weak self] in
             while let self, !Task.isCancelled {
-                guard let b = self.urgent.isEmpty ? (self.background.isEmpty ? nil : self.background.removeFirst()) : self.urgent.removeFirst() else { break }
+                guard !self.background.isEmpty else { break }
+                let b = self.background.removeFirst()
+                guard self.images[b] == nil else { self.pending.remove(b); continue }
                 let at = Double(b) * 10 + 1
                 var cg = await self.engine.scrubThumbnail(atSeconds: at, maxWidth: 320)
                 if cg == nil {
                     // its own reader on the same link, not coupled to playback's yield (it would stand aside all along
                     // on a single debrid stream)
                     if self.extractor == nil, let url = self.streamURL { self.extractor = FrameExtractor(url: url) }
-                    if let x = self.extractor {
-                        let o = await x.thumbnailOutcome(at: at, maxWidth: 320)
-                        cg = o.image
-                        #if DEBUG
-                        if cg == nil { print("[thumbs] outcome \(o)") }
-                        #endif
-                    }
+                    if let x = self.extractor { cg = await Self.within(8) { await x.thumbnail(at: at, maxWidth: 320) } }
                 }
                 if let cg { self.images[b] = cg } else { self.failed[b] = Date() }
                 self.pending.remove(b)

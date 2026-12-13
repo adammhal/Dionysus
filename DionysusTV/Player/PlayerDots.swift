@@ -277,8 +277,8 @@ final class PlayDots {
             let f = exp(-z * w * v) * (cos(wd * v) + z * w / wd * sin(wd * v))
             dot(&p, d.ox + (d.sx - d.ox) * f, d.oy + (d.sy - d.oy) * f, 2.0)
         }
-        // they settle to the field's own quiet brightness, so the page takes them over with no pop
-        ctx.fill(p, with: .color(gold.opacity(0.16 + 0.4 * max(0, 1 - u / 0.8))))
+        // they fade as they arrive, while the page's own field fades back in under them: one field again
+        ctx.fill(p, with: .color(gold.opacity(0.55 * max(0, 1 - u / 0.85))))
     }
 
     private func drawBurst(_ ctx: inout GraphicsContext, _ u: Double) {
