@@ -145,7 +145,7 @@ struct TitleView: View {
             #endif
         }
         .onChange(of: focus) { _, f in
-            if lift != nil { stage.focused = nil; return }
+            if lift != nil { if !closing { stage.focused = nil }; return }
             stage.focused = f; moved(f)
         }
         // Back from the seasons returns to the show; Back from the show leaves it
@@ -332,8 +332,10 @@ struct TitleView: View {
             focus = home
             try? await Task.sleep(for: .milliseconds(100))
             if focus != home { focus = home }
+            // the field makes room for the card while it travels, not all at once when it lands
+            stage.focused = home
             withAnimation(Panel.close) { lifted = false }
-            try? await Task.sleep(for: .milliseconds(530))
+            try? await Task.sleep(for: .milliseconds(620))
             // the row's card takes over in the same frame: no fade on either side, so nothing shows through
             var swap = Transaction(); swap.disablesAnimations = true
             withTransaction(swap) { lift = nil; closing = false }

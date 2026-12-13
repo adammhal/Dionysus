@@ -11,7 +11,8 @@ enum Panel {
     static let still = CGRect(x: 120, y: 110, width: 860, height: 484)
     static let column: CGFloat = 1040
     static let open = Animation.timingCurve(0.3, 0, 0.1, 1, duration: 0.7)
-    static let close = Animation.timingCurve(0.3, 0, 0.1, 1, duration: 0.52)
+    /// Back: settles into the card on a soft spring (no overshoot), so the last frames ease instead of stopping.
+    static let close = Animation.spring(response: 0.5, dampingFraction: 1.0)
 }
 
 /// Where the lifted parts start: the focused card's still (as drawn, scaled 1.07), name and overview.
@@ -172,7 +173,7 @@ struct EpisodePanel: View {
                     Text("SEASON \(episode.seasonNumber)  ·  EPISODE \(episode.episodeNumber)")
                         .font(.system(size: 22, weight: .bold)).tracking(1.3).foregroundStyle(Theme.lamp)
                         .padding(.top, 6)
-                        .fades(shown)
+                        .pops(shown, at: 0.42)
                     nameText.hidden()
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { to["name"] = $0 }
                         .padding(.top, 10).padding(.bottom, 18)
@@ -181,9 +182,9 @@ struct EpisodePanel: View {
                             .fixedSize(horizontal: false, vertical: true).hidden()
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { to["overview"] = $0 }
                     }
-                    Text(meta).font(.system(size: 22)).foregroundStyle(V1.ink2).padding(.top, 22).fades(shown)
-                    ready.padding(.top, 22).fades(shown)
-                    actions.padding(.top, 34).fades(shown)
+                    Text(meta).font(.system(size: 22)).foregroundStyle(V1.ink2).padding(.top, 22).pops(shown, at: 0.5)
+                    ready.padding(.top, 22).pops(shown, at: 0.58)
+                    actions.padding(.top, 34).pops(shown, at: 0.66)
                 }
                 .frame(width: 800, alignment: .leading)
             }
@@ -191,8 +192,8 @@ struct EpisodePanel: View {
             if let people = extras?.people, !people.isEmpty {
                 Text("Cast and Crew").font(.system(size: 26, weight: .bold)).foregroundStyle(V1.ink)
                     .padding(.top, 54).padding(.bottom, 22)
-                    .fades(shown)
-                cast(people).fades(shown)
+                    .pops(shown, at: 0.82)
+                cast(people)
             }
         }
         .padding(.leading, 120).padding(.top, 110)
@@ -253,6 +254,8 @@ struct EpisodePanel: View {
         HStack(alignment: .top, spacing: 30) {
             ForEach(Array(people.enumerated()), id: \.element.id) { i, p in
                 Button {} label: { Face(person: p, focused: focus.wrappedValue == .person(i)) }
+                    // the cast waits for the episode itself, then bounces in left to right
+                    .pops(shown, at: 0.9 + 0.055 * Double(min(i, 10)), from: -26)
                     .buttonStyle(V1CardPress())
                     .focusEffectDisabled()
                     .focused(focus, equals: .person(i))
@@ -300,6 +303,15 @@ private struct Face: View {
 
 private extension View {
     /// The rest arrives 0.22 s after the start, so it is all there when the movement stops; it leaves first.
+    /// Pops in with a bounce at `at` seconds after the open: from a little smaller and offset, on a bouncy spring.
+    /// It leaves at once, before the movement back.
+    func pops(_ shown: Bool, at: Double, from dx: CGFloat = 0) -> some View {
+        opacity(shown ? 1 : 0)
+            .scaleEffect(shown ? 1 : 0.86, anchor: .leading)
+            .offset(x: shown ? 0 : dx, y: shown ? 0 : 14)
+            .animation(shown ? .spring(response: 0.42, dampingFraction: 0.62).delay(at) : .easeOut(duration: 0.14), value: shown)
+    }
+
     func fades(_ shown: Bool) -> some View {
         opacity(shown ? 1 : 0)
             .offset(y: shown ? 0 : 18)
