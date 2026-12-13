@@ -126,6 +126,7 @@ struct ShowScreen: View {
     /// The show body's height now, and at rest (3-line overview), which anchors it above the divider.
     @State private var bodyH: CGFloat = 220
     @State private var restH: CGFloat = 220
+    @State private var moreH: CGFloat = 140
     @State private var shortOvH: CGFloat = 60
     @State private var fullOvH: CGFloat = 60
     /// A vertical drag owns the gesture: the episode rows hold still and keep their episode.
@@ -151,8 +152,9 @@ struct ShowScreen: View {
     var body: some View {
         GeometryReader { g in
             let safe = Self.statusInset
-            let showY = min(0, ph.y - ph.at(.mini))
             let tucked = tuckedness
+            let lift = tucked * max(0, bodyTop + bodyH + 26 + moreH - (ph.at(.tuck) - 10))
+            let showY = min(0, ph.y - ph.at(.mini)) - lift
             ZStack(alignment: .topLeading) {
                 P.floor
                 art(width: g.size.width, height: bodyTop + 170).offset(y: showY)
@@ -311,6 +313,7 @@ struct ShowScreen: View {
     private func more(_ tucked: CGFloat) -> some View {
         let on = tucked > 0.7
         return moreBody(on).opacity(Double(min(1, tucked * 1.6)))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { moreH = $0 }
     }
 
     private func moreBody(_ on: Bool) -> some View {
@@ -358,7 +361,8 @@ struct ShowScreen: View {
             .clipped()
             // edge to edge: the season above slides under the status bar through a fade
             .mask {
-                let fade = clear / max(1, safe) * 124
+                // it ends just above the season in focus, so the fade never dims the row you are on
+                let fade = clear / max(1, safe) * min(124, 34 + clear + fy - 8)
                 LinearGradient(stops: [.init(color: .black.opacity(0.04), location: 0),
                                        .init(color: .black.opacity(0.18), location: fade * 0.45 / size.height),
                                        .init(color: .black, location: max(0.0001, fade / size.height))],
