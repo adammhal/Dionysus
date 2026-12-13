@@ -69,6 +69,8 @@ struct TitleView: View {
     @State private var closing = false
     @State private var liftExtras: EpisodeExtras?
     @State private var liftSources: SourcesModel?
+    @State private var panelTask: Task<Void, Never>?
+    @State private var panelFade: Double = 1
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
 
@@ -114,6 +116,7 @@ struct TitleView: View {
                                  play: { play(season: l.season, episode: l.index) },
                                  allSources: { router.openSources = m.request },
                                  focus: $focus)
+                        .opacity(panelFade)
                         .transition(.identity)
                 }
             }
@@ -145,7 +148,10 @@ struct TitleView: View {
             #endif
         }
         .onChange(of: focus) { _, f in
-            if lift != nil { if !closing { stage.focused = nil }; return }
+            // while the panel is up the field rests; while it closes the wheel is live and every move counts
+            if lift != nil, !closing { stage.focused = nil; return }
+            // moved off the card while it was landing: the rest of the panel gets out of the way at once
+            if let l = lift, closing, f != .card(season: l.season, episode: l.index) { dropPanel() }
             stage.focused = f; moved(f)
         }
         // Back from the seasons returns to the show; Back from the show leaves it
@@ -295,8 +301,19 @@ struct TitleView: View {
     // MARK: episode detail
 
     /// Long-press: the panel grows out of this card. The lifted parts start where the card draws them.
+    /// Long-press: the panel grows out of this card. Everything here is interruptible: Back at any moment reverses
+    /// from wherever it is, holding the same card while it closes turns it round, and holding another card while
+    /// one closes finishes the first at once and opens the new one.
     private func openEpisode(season s: Int, index i: Int) {
-        guard lift == nil, let ep = model.episodes[s]?[safe: i], let f = stage.frames[Spot.card(season: s, episode: i)] else { return }
+        if let l = lift {
+            guard closing else { return }
+            if l.season == s && l.index == i { reopenEpisode(); return }
+            // another card: the closing one lands at once
+            panelTask?.cancel()
+            var swap = Transaction(); swap.disablesAnimations = true
+            withTransaction(swap) { lift = nil; closing = false; lifted = false; shown = false }
+        }
+        guard let ep = model.episodes[s]?[safe: i], let f = stage.frames[Spot.card(season: s, episode: i)] else { return }
         let still = CGRect(x: f.minX, y: f.minY, width: V1.card.width, height: V1.card.height)
             .insetBy(dx: -V1.card.width * 0.035, dy: -V1.card.height * 0.035)
         let nameY = f.minY + V1.card.height + 16 + 10
@@ -304,48 +321,80 @@ struct TitleView: View {
                             overview: CGRect(x: f.minX, y: nameY + 29 + 6, width: V1.card.width, height: 54))
         let m = SourcesModel(request: SourcesRequest(item: model.item, season: s, episode: ep.episodeNumber))
         liftSources = m; liftExtras = nil
-        lifted = false; shown = false; closing = false
+        lifted = false; shown = false; closing = false; panelFade = 1
         lift = Lift(season: s, index: i, episode: ep, from: from)
-        // the field parts round the panel
         stage.focused = nil; stage.settled = false
-        Task {
+        panelTask?.cancel()
+        panelTask = Task {
             try? await Task.sleep(for: .milliseconds(30))
+            guard !Task.isCancelled else { return }
             withAnimation(Panel.open) { lifted = true }
             shown = true
-            for wait in [250, 450] {
-                try? await Task.sleep(for: .milliseconds(wait))
-                if focus != .dPlay && focus != .dSources { focus = .dPlay }
-            }
+            await claimPlay()
         }
         Task { liftExtras = await EpisodeExtrasService.shared.extras(show: model.item.id, season: s, episode: ep.episodeNumber) }
         Task { await m.load() }
     }
 
-    /// Text leaves first; then the surface and the lifted parts return in 0.52 s with no bounce, and the row's card
-    /// takes over in the same frame.
+    /// Focus moves into the panel, unless the user has already gone somewhere (or backed out).
+    private func claimPlay() async {
+        for wait in [200, 300] {
+            try? await Task.sleep(for: .milliseconds(wait))
+            guard !Task.isCancelled, lift != nil, !closing else { return }
+            if focus != .dPlay && focus != .dSources && !isPerson(focus) { focus = .dPlay }
+        }
+    }
+    private func isPerson(_ f: Spot?) -> Bool { if case .person? = f { return true }; return false }
+
+    /// Held again while it was closing: the same springs turn round from where they are.
+    private func reopenEpisode() {
+        panelTask?.cancel()
+        closing = false
+        stage.focused = nil
+        withAnimation(Panel.open) { lifted = true }
+        shown = true
+        panelTask = Task { await claimPlay() }
+    }
+
+    /// Back, at any point (even mid-open): text leaves, the surface and the lifted parts spring back from wherever
+    /// they are, and focus is home on the card at once, so the remote is live again straight away.
     private func closeEpisode() {
         guard let l = lift, !closing else { return }
+        panelTask?.cancel()
         closing = true; shown = false
         let home = Spot.card(season: l.season, episode: l.index)
-        Task {
-            // the wheel is live again from this frame; focus goes straight back to the held card (still hidden),
-            // before the engine can hand it to the title's Play
+        // the field makes room for the card while it travels, not all at once when it lands
+        stage.focused = home
+        withAnimation(Panel.close) { lifted = false }
+        panelTask = Task {
+            // the wheel is live again from this frame; focus goes back to the held card unless the user moved on
             try? await Task.sleep(for: .milliseconds(20))
-            focus = home
+            guard !Task.isCancelled else { return }
+            if !isCard(focus) { focus = home }
             try? await Task.sleep(for: .milliseconds(100))
-            if focus != home { focus = home }
-            // the field makes room for the card while it travels, not all at once when it lands
-            stage.focused = home
-            withAnimation(Panel.close) { lifted = false }
-            try? await Task.sleep(for: .milliseconds(620))
+            guard !Task.isCancelled else { return }
+            if !isCard(focus) { focus = home }
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
             // the row's card takes over in the same frame: no fade on either side, so nothing shows through
             var swap = Transaction(); swap.disablesAnimations = true
             withTransaction(swap) { lift = nil; closing = false }
-            stage.focused = home
-            if focus != home { focus = home }
             settle()
         }
     }
+    /// The user has moved on mid-close: the panel fades out fast instead of landing on a card that is sliding away.
+    private func dropPanel() {
+        panelTask?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) { panelFade = 0 }
+        panelTask = Task {
+            try? await Task.sleep(for: .milliseconds(170))
+            guard !Task.isCancelled else { return }
+            var swap = Transaction(); swap.disablesAnimations = true
+            withTransaction(swap) { lift = nil; closing = false; panelFade = 1 }
+        }
+    }
+
+    private func isCard(_ f: Spot?) -> Bool { if case .card? = f { return true }; return false }
 
     private func leaveSeasons() {
         showSeasons = false

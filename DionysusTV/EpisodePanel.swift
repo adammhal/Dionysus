@@ -10,7 +10,8 @@ enum Panel {
     static let radius: CGFloat = 40
     static let still = CGRect(x: 120, y: 110, width: 860, height: 484)
     static let column: CGFloat = 1040
-    static let open = Animation.timingCurve(0.3, 0, 0.1, 1, duration: 0.7)
+    /// A spring, not a curve: interrupted, it turns round from where it is with its speed, never a jump.
+    static let open = Animation.spring(response: 0.62, dampingFraction: 0.9)
     /// Back: settles into the card on a soft spring (no overshoot), so the last frames ease instead of stopping.
     static let close = Animation.spring(response: 0.5, dampingFraction: 1.0)
 }
@@ -106,7 +107,7 @@ struct EpisodePanel: View {
         .frame(width: 1920, height: 1080, alignment: .topLeading)
         .defaultFocus(focus, .dPlay)
         .onAppear { rim.open(card: from.still) }
-        .onChange(of: closing) { _, c in if c { rim.close(card: from.still) } }
+        .onChange(of: closing) { _, c in if c { rim.close(card: from.still) } else { rim.reopen() } }
     }
 
     // MARK: the surface
@@ -354,6 +355,12 @@ final class RimDots {
             return Dot(u: u, x: from.x, y: from.y, vx: cos(ang) * v0, vy: sin(ang) * v0, hx: home.x, hy: home.y, tx: home.x, ty: home.y,
                        delay: min(0.3, dist / 1900 * 0.3) + .random(in: 0...0.04))
         }
+        start = Date(); closing = false
+    }
+
+    /// Turned round mid-close: every dot heads home again from where it is, with its speed.
+    func reopen() {
+        for i in dots.indices { dots[i].tx = dots[i].hx; dots[i].ty = dots[i].hy; dots[i].delay = 0 }
         start = Date(); closing = false
     }
 
