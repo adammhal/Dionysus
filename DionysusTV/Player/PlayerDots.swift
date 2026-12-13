@@ -87,8 +87,10 @@ final class PlayDots {
             return d
         }
         // the ring: evenly spaced, in the order the dots already sit round the centre, so none crosses another
+        // 141 places round it, the scrubber's own count: three dots share each, so the ring reads as dots, and each
+        // place later becomes the scrubber column it lands on
         let order = dots.indices.sorted { dots[$0].ring < dots[$1].ring }
-        for (rank, i) in order.enumerated() { dots[i].ring = Double(rank) / Double(n) * 2 * .pi - .pi / 2 }
+        for (rank, i) in order.enumerated() { dots[i].ring = Double(rank * slotCount / n) / Double(slotCount) * 2 * .pi - .pi / 2 }
     }
 
     /// The phase before landing, per dot: from the page to the sphere (a spring each, a little out of step), then,
@@ -133,7 +135,9 @@ final class PlayDots {
         }
         let order = angles.indices.sorted { angles[$0] < angles[$1] }
         for (rank, idx) in order.enumerated() {
-            let sx = slotX0 + Double(min(slotCount - 1, rank * slotCount / dots.count)) * slotStep
+            // from the ring: the column of its own ring place (clockwise from the top), so the ring unrolls into the bar
+            let col = ringBlend(at) > 0.5 ? Int(((dots[idx].ring + .pi / 2) / (2 * .pi) * Double(slotCount)).rounded()) % slotCount : rank * slotCount / dots.count
+            let sx = slotX0 + Double(min(slotCount - 1, col)) * slotStep
             dots[idx].slotX = sx
             dots[idx].slotY = scrubY - lift(sx, playhead: playhead)
         }

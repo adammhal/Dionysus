@@ -67,6 +67,7 @@ final class PlaySession: ObservableObject {
             recommended = r.chosen.magnet
             lang = await facts
             guard let url = URL(string: r.stream.download) else { throw PlayError.noSources }
+            thumbs.streamURL = url
             try await engine.load(url: url, startPosition: await resume)
             engine.play()
             dots.progress = 1
@@ -192,6 +193,7 @@ final class PlaySession: ObservableObject {
         for _ in 0..<40 where engine.state != .playing { try? await Task.sleep(for: .milliseconds(100)) }
         if abs(engine.clock.currentTime - at) > 2 { await engine.seek(to: at, exact: true) }
         thumbs.reset()
+        thumbs.streamURL = url
         thumbs.prime(duration: engine.duration, chapters: chapters.map(\.startSeconds), around: at)
         streamFacts()
     }
@@ -389,6 +391,8 @@ struct PlayerHost: View {
         }
         .onDisappear { session.stop() }
         .onExitCommand { leave() }
+        // Play/Pause works wherever focus is, with the bar hidden too; pausing brings everything up
+        .onPlayPauseCommand { playPause() }
     }
 
     private var stage: some View {
@@ -421,11 +425,7 @@ struct PlayerHost: View {
                     poke()
                 },
                 onHold: { d in if paused { dots.hold(d) }; poke() },
-                onPlayPause: {
-                    if dots.scrubPos != nil { confirmScrub(play: true) }
-                    else if session.engine.state == .playing { session.engine.pause() } else { session.engine.play() }
-                    poke()
-                },
+                onPlayPause: { playPause() },
                 onSelect: { tapCycle() },
                 onMenu: {
                     if dots.scrubPos != nil { cancelScrub(); poke(); return true }
@@ -483,6 +483,11 @@ struct PlayerHost: View {
     // MARK: the scrubber's words
 
     private var paused: Bool { session.engine.state != .playing }
+    private func playPause() {
+        if dots.scrubPos != nil { confirmScrub(play: true) }
+        else if session.engine.state == .playing { session.engine.pause() } else { session.engine.play() }
+        poke()
+    }
     private func confirmScrub(play: Bool) {
         dots.confirm()
         if play { dots.playAfterSeek = true }
@@ -504,13 +509,9 @@ struct PlayerHost: View {
         let pos = dots.scrubPos ?? dots.playhead
         if age < 1.4 {
             VStack(spacing: 10) {
-                if case .timeOnly = session.thumbs.look(pos) {
-                    Color.clear.frame(width: 320, height: 180)
-                } else {
-                    ScrubThumb(store: session.thumbs, seconds: pos, live: true)
-                        .frame(width: 320, height: 180).clipShape(RoundedRectangle(cornerRadius: 14))
-                        .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
-                }
+                ScrubThumb(store: session.thumbs, seconds: pos, live: true)
+                    .frame(width: 320, height: 180).clipShape(RoundedRectangle(cornerRadius: 14))
+                    .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
                 Text((dots.runLevel > 0 ? String(repeating: dots.runDir > 0 ? "▸" : "◂", count: dots.runLevel) + "  " : "") + clock(pos))
                     .font(.system(size: 24, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
             }
@@ -896,7 +897,8 @@ struct PlayerHost: View {
     private func watchHide() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(250))
-            if controlsShown, !sheetOpen, keyFocus == nil, dots.scrubPos == nil, Date().timeIntervalSince(dots.lastInput) > 3.5 {
+            if controlsShown, !sheetOpen, keyFocus == nil, dots.scrubPos == nil, session.engine.state == .playing,
+               Date().timeIntervalSince(dots.lastInput) > 3.5 {
                 withAnimation(.smooth(duration: 0.3)) { controlsShown = false }
                 dots.controlsOn = false; dots.showsEndTime = false
             }
@@ -948,61 +950,87 @@ struct Picks {
 
 enum SheetFocus: Hashable { case tab(Int), item(Int), opt(Int), chapter(Int) }
 
-/// The engine's pictures of moments, as Infuse does it: the engine can only picture what it has already loaded (a
-/// debrid link allows one connection), so a moment inside the loaded range gets its picture at once, and a moment
-/// outside it gets the time alone. Pictures made are kept, one per 10 s.
+/// Pictures of moments, as Infuse does it: a second reader on the same link (the engine's FrameExtractor, which
+/// steps aside whenever playback is short of data) can picture any moment, loaded or not. The chapter stills come
+/// first, then one every minute across the file, so a scrub anywhere has a near picture at once while its own is
+/// made. Pictures are kept, one per 10 s.
 @MainActor
 final class ThumbStore {
     private let engine: AetherEngine
+    private var extractor: FrameExtractor?
     private var images: [Int: CGImage] = [:]
-    private var queue: [Int] = []
+    private var urgent: [Int] = [], background: [Int] = []
     private var pending = Set<Int>()
+    private var failed: [Int: Date] = [:]
     private var worker: Task<Void, Never>?
+    /// The stream link, for the second reader.
+    var streamURL: URL?
     init(engine: AetherEngine) { self.engine = engine }
 
     private func bucket(_ s: Double) -> Int { max(0, Int(s / 10)) }
-    func loaded(_ seconds: Double) -> Bool { engine.residentRanges.contains { $0.contains(seconds) } }
 
     enum Look { case picture(CGImage), coming(CGImage?), timeOnly }
-    /// What to show for a moment: its picture, the nearest picture while its own is made (only inside the loaded
-    /// range, where it lands in a moment), or the time alone.
+    /// Its own picture; or the nearest kept picture (dimmed) while its own is made; or the time alone.
     func look(_ seconds: Double) -> Look {
         let b = bucket(seconds)
         if let i = images[b] { return .picture(i) }
-        guard loaded(seconds) else { return .timeOnly }
-        want(b, first: true)
-        for d in 1...3 { if let i = images[b - d] ?? images[b + d] { return .coming(i) } }
-        return .coming(nil)
+        want(b, urgent: true)
+        guard pending.contains(b) else { return .timeOnly }
+        return .coming(nearest(b, within: 30))
     }
     func image(at seconds: Double) -> CGImage? { if case .picture(let i) = look(seconds) { return i }; return nil }
+    private func nearest(_ b: Int, within: Int) -> CGImage? {
+        for d in 1...within { if let i = images[b - d] ?? images[b + d] { return i } }
+        return nil
+    }
 
-    /// These moments first, as they come into the loaded range (the chapter stills).
-    func first(_ moments: [Double]) { for m in moments.reversed() where loaded(m) { want(bucket(m), first: true) } }
-    /// Fill in what is loaded around the playhead, so scrubbing nearby is instant.
+    /// After the first frame: the chapters at once, then a picture a minute across the whole file.
     func prime(duration: Double, chapters: [Double], around: Double) {
         first(chapters)
-        for r in engine.residentRanges { for b in stride(from: bucket(r.lowerBound), through: bucket(r.upperBound), by: 1) { want(b, first: false) } }
+        guard duration > 0 else { return }
+        let n = bucket(duration)
+        for b in stride(from: bucket(around), through: n, by: 6) { want(b, urgent: false) }
+        for b in stride(from: 0, to: bucket(around), by: 6) { want(b, urgent: false) }
     }
-    func reset() { images = [:]; queue = []; pending = [] }
+    func first(_ moments: [Double]) { for m in moments.reversed() { want(bucket(m), urgent: true) } }
+    func reset() {
+        let old = extractor; Task { await old?.shutdown() }
+        extractor = nil; images = [:]; urgent = []; background = []; pending = []; failed = [:]
+    }
 
-    private func want(_ b: Int, first: Bool) {
+    private func want(_ b: Int, urgent u: Bool) {
         guard images[b] == nil else { return }
+        if let f = failed[b], Date().timeIntervalSince(f) < 8 { return }
         if pending.contains(b) {
-            if first, let i = queue.firstIndex(of: b), i > 0 { queue.remove(at: i); queue.insert(b, at: 0) }
+            if u, let i = background.firstIndex(of: b) { background.remove(at: i); urgent.insert(b, at: 0) }
+            else if u, let i = urgent.firstIndex(of: b), i > 0 { urgent.remove(at: i); urgent.insert(b, at: 0) }
             return
         }
         pending.insert(b)
-        if first { queue.insert(b, at: 0) } else { queue.append(b) }
+        if u { urgent.insert(b, at: 0) } else { background.append(b) }
         run()
     }
 
     private func run() {
         guard worker == nil else { return }
         worker = Task { [weak self] in
-            while let self, !Task.isCancelled, !self.queue.isEmpty {
-                let b = self.queue.removeFirst()
-                if self.images[b] == nil, let cg = await self.engine.scrubThumbnail(atSeconds: Double(b) * 10 + 1, maxWidth: 320) { self.images[b] = cg }
-                // not made (not loaded after all): free to be asked again once it is
+            while let self, !Task.isCancelled {
+                guard let b = self.urgent.isEmpty ? (self.background.isEmpty ? nil : self.background.removeFirst()) : self.urgent.removeFirst() else { break }
+                let at = Double(b) * 10 + 1
+                var cg = await self.engine.scrubThumbnail(atSeconds: at, maxWidth: 320)
+                if cg == nil {
+                    // its own reader on the same link, not coupled to playback's yield (it would stand aside all along
+                    // on a single debrid stream)
+                    if self.extractor == nil, let url = self.streamURL { self.extractor = FrameExtractor(url: url) }
+                    if let x = self.extractor {
+                        let o = await x.thumbnailOutcome(at: at, maxWidth: 320)
+                        cg = o.image
+                        #if DEBUG
+                        if cg == nil { print("[thumbs] outcome \(o)") }
+                        #endif
+                    }
+                }
+                if let cg { self.images[b] = cg } else { self.failed[b] = Date() }
                 self.pending.remove(b)
             }
             self?.worker = nil
@@ -1026,7 +1054,8 @@ private struct ScrubThumb: View {
                 Color(white: 0.08)
                 if let i { Image(decorative: i, scale: 1).resizable().scaledToFill().opacity(0.45) }
                 WaitRing().scaleEffect(0.45)
-            case .timeOnly: Color(white: 0.08)
+            // nothing to show for this moment: the time below says where you are going
+            case .timeOnly: Color.clear
             }
         }
         .task(id: live ? -1 : Int(seconds / 10)) {
