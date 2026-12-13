@@ -88,6 +88,9 @@ struct TitleMark: View {
                     if case .success(let image) = phase {
                         image.resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
                             .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
+                    } else if case .failure = phase {
+                        // v1.7 item 8: a logo that fails to load leaves the title in words, never an empty slot
+                        name
                     } else { name.opacity(0) }
                 }
             } else {

@@ -24,6 +24,9 @@ let slotX0 = 120.0, slotStep = 12.0, scrubY = 920.0
 private let liftHeight = 13.0
 
 final class PlayDots {
+    /// The title's accent (v1.7 items 5 and 11), resolved before the player opens: the sphere, the ring, the
+    /// scrub head, chapter marks and the unwatched dots take it; watched dots stay white.
+    var accent: Color = Color(red: 243 / 255, green: 217 / 255, blue: 164 / 255)
     struct Dot {
         let ux, uy, uz: Double; let delay: Double
         var slotX = 0.0, slotY = 0.0
@@ -264,8 +267,8 @@ final class PlayDots {
                 dot(&paths[q], p.0, p.1, r * (1 - 0.35 * abs(p.3)))
             }
         }
-        for q in 0..<4 { ctx.fill(paths[q], with: .color(gold.opacity((0.22 + 0.78 * (Double(q) + 0.5) / 4) * glow))) }
-        for q in 4..<8 { let g = (Double(q - 4) + 0.5) / 4; ctx.fill(paths[q], with: .color(gold.opacity(0.6 * (1 - g) + 0.24 * g))) }
+        for q in 0..<4 { ctx.fill(paths[q], with: .color(accent.opacity((0.22 + 0.78 * (Double(q) + 0.5) / 4) * glow))) }
+        for q in 4..<8 { let g = (Double(q - 4) + 0.5) / 4; ctx.fill(paths[q], with: .color(accent.opacity(0.6 * (1 - g) + 0.24 * g))) }
     }
 
     /// Going home: a spring each, back to the dot it was on the page.
@@ -278,7 +281,7 @@ final class PlayDots {
             dot(&p, d.ox + (d.sx - d.ox) * f, d.oy + (d.sy - d.oy) * f, 2.0)
         }
         // they fade as they arrive, while the page's own field fades back in under them: one field again
-        ctx.fill(p, with: .color(gold.opacity(0.55 * max(0, 1 - u / 0.85))))
+        ctx.fill(p, with: .color(accent.opacity(0.55 * max(0, 1 - u / 0.85))))
     }
 
     private func drawBurst(_ ctx: inout GraphicsContext, _ u: Double) {
@@ -290,7 +293,7 @@ final class PlayDots {
             let e = (1 - exp(-u / k * 3)) * k / 3
             dot(&p, slotX0 + Double(i) * slotStep + vx * e, scrubY + vy * e, 2.2)
         }
-        ctx.fill(p, with: .color(gold.opacity(0.6 * fade)))
+        ctx.fill(p, with: .color(accent.opacity(0.6 * fade)))
     }
 
     private func drawScrubber(_ ctx: inout GraphicsContext) {
@@ -311,9 +314,9 @@ final class PlayDots {
         ctx.fill(played, with: .color(.white.opacity(0.95)))
         // buffered reads as grey, not loaded as a darker gold, so the three hold apart over a bright picture too
         ctx.fill(buffered, with: .color(.white.opacity(0.6)))
-        ctx.fill(intro, with: .color(deepGold.opacity(0.95)))
-        ctx.fill(rest, with: .color(deepGold.opacity(0.62)))
-        ctx.fill(marks, with: .color(gold.opacity(chaptersTab ? 0.95 : 0.7)))
+        ctx.fill(intro, with: .color(accent.opacity(0.62)))
+        ctx.fill(rest, with: .color(accent.opacity(0.45)))
+        ctx.fill(marks, with: .color(accent.opacity(chaptersTab ? 0.95 : 0.7)))
     }
 }
 

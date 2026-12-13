@@ -34,6 +34,14 @@ final class DotField {
     private var last: Date?
     private var size: CGSize = .zero
     private var buckets = [Path](repeating: Path(), count: 17)
+    /// v1.7 item 6: the art's colours, per dot, made safe (a few tones), crossfading over 0.52 s when they change.
+    private var palette: FieldPalette?, prev: FieldPalette?
+    private var fadeStart = Date.distantPast
+    private var tonePaths: [Path] = [], prevPaths: [Path] = []
+    func setPalette(_ p: FieldPalette?) {
+        guard p?.cells != palette?.cells else { return }
+        prev = palette; palette = p; fadeStart = Date()
+    }
     private var radii: [Float] = []
     var fps: Double = 0
     var count: Int { dots.count }
@@ -59,6 +67,11 @@ final class DotField {
         let k: Float = 60, cd: Float = 2 * 0.5 * sqrtf(k), h = dt / 2, pr: Float = reach
         let F = focus.map { (Float($0.minX) - 6, Float($0.minY) - 6, Float($0.width) + 12, Float($0.height) + 12) }
         for i in buckets.indices { buckets[i] = Path() }
+        let fade = Float(min(1, Date().timeIntervalSince(fadeStart) / 0.52))
+        if fade >= 1 { prev = nil }
+        if let p = palette { tonePaths = [Path](repeating: Path(), count: p.tones.count * 17) } else { tonePaths = [] }
+        if let p = prev { prevPaths = [Path](repeating: Path(), count: p.tones.count * 17) } else { prevPaths = [] }
+        let W = Float(size.width), Hh = Float(size.height)
         clearFade = settled ? min(1, clearFade + dt / 0.4) : max(0, clearFade - dt / 0.15)
         let C = clear.map { (Float($0.minX), Float($0.minY), Float($0.maxX), Float($0.maxY)) }
         for i in dots.indices {
@@ -103,7 +116,13 @@ final class DotField {
             if let Q = quiet, CGFloat(p.x) > Q.minX, CGFloat(p.x) < Q.maxX, CGFloat(p.y) > Q.minY, CGFloat(p.y) < Q.maxY { b *= 0.35 }
             if b < 0.045 { continue }
             let q = Int(min(16, (min(0.8, b * 2) * 16).rounded())), rad = CGFloat(1.1 + 1.4 * min(1, b * 2) + spd * 0.6)
-            buckets[q].addEllipse(in: CGRect(x: CGFloat(p.x) - rad, y: CGFloat(p.y) - rad, width: rad * 2, height: rad * 2))
+            let rect = CGRect(x: CGFloat(p.x) - rad, y: CGFloat(p.y) - rad, width: rad * 2, height: rad * 2)
+            if let pal = palette {
+                tonePaths[pal.tone(x: p.bx, y: p.by, width: W, height: Hh) * 17 + q].addEllipse(in: rect)
+                if let pp = prev { prevPaths[pp.tone(x: p.bx, y: p.by, width: W, height: Hh) * 17 + q].addEllipse(in: rect) }
+            } else {
+                buckets[q].addEllipse(in: rect)
+            }
         }
     }
 
@@ -112,7 +131,19 @@ final class DotField {
         presence += ((gone ? 0 : 1) - presence) * (gone ? 0.25 : 0.06)
         if presence < 0.01 { return }
         ctx.opacity = presence
-        for q in 1..<buckets.count { ctx.fill(buckets[q], with: .color(lamp.opacity(Double(q) / 16))) }
+        let k = min(1, Date().timeIntervalSince(fadeStart) / 0.52)
+        if let pal = palette {
+            func fill(_ paths: [Path], _ tones: [SIMD3<Float>], _ a: Double) {
+                for (j, t) in tones.enumerated() {
+                    let c = Color(red: Double(t.x), green: Double(t.y), blue: Double(t.z))
+                    for q in 1..<17 { ctx.fill(paths[j * 17 + q], with: .color(c.opacity(Double(q) / 16 * a))) }
+                }
+            }
+            if let pp = prev, k < 1, !prevPaths.isEmpty { fill(prevPaths, pp.tones, 1 - k) }
+            fill(tonePaths, pal.tones, prev == nil ? 1 : k)
+        } else {
+            for q in 1..<buckets.count { ctx.fill(buckets[q], with: .color(lamp.opacity(Double(q) / 16))) }
+        }
     }
 }
 
@@ -155,6 +186,8 @@ final class FieldStage {
 /// The field drawn behind a screen, reading the focused rect and the text rects (in the "stage" space) live.
 struct DotFieldView: View {
     let stage: FieldStage
+    /// The art whose colours the dots take (v1.7 item 6); nil keeps them lamp gold.
+    var art: String? = nil
     var spacing: Float? = nil
     var clearReach: Float = 60
     var clearFloor: Float = 0.3
@@ -175,6 +208,9 @@ struct DotFieldView: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
+        #if canImport(UIKit)
+        .task(id: art) { field.setPalette(await Accent.palette(art)) }
+        #endif
     }
 }
 

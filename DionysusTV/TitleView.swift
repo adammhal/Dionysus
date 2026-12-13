@@ -108,7 +108,7 @@ struct TitleView: View {
                 art(g.size)
                     .offset(y: inSeasons ? -g.size.height : 0)
                     .animation(slide, value: inSeasons)
-                DotFieldView(stage: stage)
+                DotFieldView(stage: stage, art: model.item.backdropPath ?? model.item.posterPath)
                 VStack(alignment: .leading, spacing: 0) {
                     header.frame(height: g.size.height, alignment: .bottomLeading)
                     // clipped to its own screen: the rows above the focused season sit at negative offsets and
@@ -141,8 +141,8 @@ struct TitleView: View {
             }
         }
         .task {
-            let c = await ArtColour.of(model.item.backdropPath ?? model.item.posterPath)
-            withAnimation(.smooth(duration: 0.6)) { tint = c }
+            // v1.7: the title's accent is its logo's colour, resolved before it is drawn (no colour change on screen)
+            tint = await Accent.of(model.item)
         }
         .task {
             hasTrailer = await TrailerService.key(for: model.item) != nil
@@ -210,7 +210,7 @@ struct TitleView: View {
                 .frame(maxWidth: 900, alignment: .leading)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["overview"] = $0 }
             if let note = releaseNote {
-                Text(note).font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.lamp)
+                Text(note).font(.system(size: 26, weight: .semibold)).foregroundStyle(tint)
             }
             V1ActionRow(label: resumeLabel, tint: tint, panel: $panel, sources: panelSources,
                         playable: playable,

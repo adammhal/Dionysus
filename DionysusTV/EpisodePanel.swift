@@ -175,7 +175,7 @@ struct EpisodePanel: View {
                 Color.clear.frame(width: Panel.still.width, height: Panel.still.height)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("SEASON \(episode.seasonNumber)  ·  EPISODE \(episode.episodeNumber)")
-                        .font(.system(size: 22, weight: .bold)).tracking(1.3).foregroundStyle(Theme.lamp)
+                        .font(.system(size: 22, weight: .bold)).tracking(1.3).foregroundStyle(tint)
                         .padding(.top, 6)
                         .pops(shown, start, at: 0.42)
                     nameText.hidden()
@@ -213,7 +213,7 @@ struct EpisodePanel: View {
     private var meta: some View {
         HStack(spacing: 40) {
             if !aired, let d = ReleaseStatus.day(episode.airDate) {
-                Text(d.formatted(.dateTime.month(.wide).day().year())).foregroundStyle(Theme.lamp)
+                Text(d.formatted(.dateTime.month(.wide).day().year())).foregroundStyle(tint)
             } else if let a = extras?.air, a.count >= 4 { Text(String(a.prefix(4))) }
             if let r = extras?.runtime ?? episode.runtime { Text("\(r) min") }
             if let v = extras?.vote, v > 0 { Label(String(format: "%.1f", v), systemImage: "star.fill").labelStyle(StarLabel()) }
@@ -272,7 +272,7 @@ struct EpisodePanel: View {
     private func cast(_ people: [EpisodeExtras.Person]) -> some View {
         HStack(alignment: .top, spacing: 30) {
             ForEach(Array(people.enumerated()), id: \.element.id) { i, p in
-                Button {} label: { Face(person: p, focused: focus.wrappedValue == .person(i)) }
+                Button {} label: { Face(person: p, focused: focus.wrappedValue == .person(i), accent: tint) }
                     // the cast waits for the episode itself, then bounces in left to right
                     .pops(shown, start, at: 0.9 + 0.055 * Double(min(i, 10)), from: -26)
                     .buttonStyle(V1CardPress())
@@ -299,6 +299,7 @@ struct EpisodePanel: View {
 private struct Face: View {
     let person: EpisodeExtras.Person
     let focused: Bool
+    var accent: Color = Theme.lamp
     var body: some View {
         VStack(spacing: 0) {
             Art(url: tmdbURL(person.photo, "w185"))
@@ -311,7 +312,7 @@ private struct Face: View {
                 .shadow(color: .black.opacity(focused ? 0.55 : 0), radius: 18, y: 18)
                 .animation(V1.spatial, value: focused)
                 .padding(.bottom, 12)
-            Text(person.name).font(.system(size: 19, weight: .semibold)).foregroundStyle(focused ? Theme.lamp : V1.ink).lineLimit(1)
+            Text(person.name).font(.system(size: 19, weight: .semibold)).foregroundStyle(focused ? accent : V1.ink).lineLimit(1)
             Text(person.role).font(.system(size: 16)).foregroundStyle(V1.ink3).lineLimit(1).padding(.top, 3)
         }
         .frame(width: 150)
@@ -466,6 +467,6 @@ private struct PopIn: ViewModifier {
 
 private struct StarLabel: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 8) { configuration.icon.font(.system(size: 18)).foregroundStyle(Theme.lamp); configuration.title }
+        HStack(spacing: 8) { configuration.icon.font(.system(size: 18)).foregroundStyle(V1.ink2); configuration.title }
     }
 }

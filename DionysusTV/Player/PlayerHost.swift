@@ -410,7 +410,10 @@ struct PlayerHost: View {
     init(request: PlayRequest, origin: [CGPoint] = [], close: @escaping () -> Void) {
         // back from Picture in Picture: the same session, still playing
         let held = PiPKeeper.shared.take(request)
-        _session = StateObject(wrappedValue: held ?? PlaySession(request, origin: origin))
+        let s = held ?? PlaySession(request, origin: origin)
+        // the accent the page and the card already showed (resolved before the player opened)
+        if let a = Accent.cached(request.item) { s.dots.accent = a }
+        _session = StateObject(wrappedValue: s)
         self.close = close
     }
 

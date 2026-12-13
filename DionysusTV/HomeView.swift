@@ -287,7 +287,7 @@ struct HomeHero: View {
         .transition(.opacity)
         .animation(.spring(duration: 0.55, bounce: 0.2), value: item.key)
         .task(id: item.key) {
-            tint = await ArtColour.of(item.backdropPath ?? item.posterPath)
+            tint = await Accent.of(item)
             if entry?.isEpisode != true, !item.isShow {
                 let r = await ReleaseStatus.of(item)
                 if case .coming = r { playable = false } else { playable = r != .theatres }
@@ -374,7 +374,7 @@ struct HomeRowView: View {
                                 .buttonStyle(LitCardStyle(radius: 20, lift: 1.07))
                                 .contextMenu { TitleMenu(item: item) }
                         default:
-                            Button { router.openDetail = item } label: { PosterCard(item: item, width: 220) }
+                            Button { router.openDetail = item } label: { PosterCard(item: item, width: 220).overlay(alignment: .bottom) { WatchMark(item: item, width: 220) } }
                                 .buttonStyle(LitCardStyle(radius: 20, lift: 1.07))
                                 .contextMenu { TitleMenu(item: item) }
                         }
@@ -404,7 +404,7 @@ struct RankedPoster: View {
             }
             .frame(height: 330, alignment: .bottom)
             .padding(.trailing, 60)
-            PosterCard(item: item, width: 220)
+            PosterCard(item: item, width: 220).overlay(alignment: .bottom) { WatchMark(item: item, width: 220) }
                 .padding(.leading, 96)
         }
         .frame(width: 96 + 220 + 60 - 34, height: 330, alignment: .bottomLeading)
