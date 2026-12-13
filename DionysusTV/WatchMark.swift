@@ -62,7 +62,7 @@ struct WatchMark: View {
                 let u = Double(i) / Double(n - 1), x = 14 + u * (size.width - 28), lit = u <= f + 1e-6
                 let r: CGFloat = lit ? 2.6 : 2.1
                 ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: size.height - 14 - r, width: 2 * r, height: 2 * r)),
-                         with: .color(lit ? Color.white.opacity(0.95) : accent.opacity(0.45)))
+                         with: .color(lit ? Accent.lit(accent) : accent.opacity(0.45)))
             }
         }
         .frame(width: width, height: 56)

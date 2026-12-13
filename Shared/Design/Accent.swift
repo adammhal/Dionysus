@@ -26,7 +26,9 @@ enum OK {
                 -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
                 -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)
     }
-    static let gold: (Double, Double, Double) = (243, 217, 164)
+    /// The colourless fallback (v1.7 item 14): warm off-white; its keys a neutral warm glass. The name stays for its callers.
+    static let gold: (Double, Double, Double) = (236, 228, 214)
+    static let warmGlass: (Double, Double, Double) = (87, 82, 75)
     static var goldHue: Double { let (_, a, b) = lab(gold.0, gold.1, gold.2); return atan2(b, a) }
 
     /// A hue at a fixed lightness and a chroma band, pulled in until it fits the screen's gamut.
@@ -53,12 +55,12 @@ enum OK {
     /// not a pale wash of it (Adam, 2026-12-13: the Breaking Bad Play was far lighter than its dark green logo).
     static func key(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
         let (L, A, B) = lab(r, g, b)
-        return tone(hue: atan2(B, A), L: min(0.66, max(0.48, L)), chroma: min(0.18, max(0.08, hypot(A, B))), shrink: 0.9) ?? gold
+        return tone(hue: atan2(B, A), L: min(0.66, max(0.48, L)), chroma: min(0.18, max(0.08, hypot(A, B))), shrink: 0.9) ?? warmGlass
     }
     static func safe(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
         let (L, A, B) = lab(r, g, b), C = hypot(A, B)
         var h = atan2(B, A), c = min(0.12, max(0.045, C * 1.15))
-        if C < 0.035 { h = goldHue; c = 0.06 }
+        if C < 0.035 { h = goldHue; c = 0.018 }
         let Ls = 0.78 + 0.10 * min(1, max(0, L / 0.9))
         return tone(hue: h, L: Ls, chroma: c, shrink: 0.85) ?? gold
     }
@@ -84,7 +86,16 @@ enum Accent {
     static func cached(_ item: MediaItem) -> Color? { cache[item.key] }
     /// The key fill that goes with a title colour from `of` (the same logo, kept deep).
     private static var keys: [Color: Color] = [:]
-    static func key(for tint: Color) -> Color { keys[tint] ?? tint }
+    static func key(for tint: Color) -> Color { keys[tint] ?? (tint == Theme.lamp ? OK.color(OK.warmGlass) : tint) }
+
+    /// A watched dot (v1.7 item 14): white mixed 25% toward the art colour, so it keeps the film's colour and still
+    /// reads over video of that colour. Unwatched dots stay the art colour at 45%.
+    nonisolated static func lit(_ art: Color) -> Color {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(art).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return Color(red: (242 + (r * 255 - 242) * 0.25) / 255, green: (239 + (g * 255 - 239) * 0.25) / 255,
+                     blue: (234 + (b * 255 - 234) * 0.25) / 255).opacity(0.95)
+    }
 
     /// The player's accent (v1.7 item 11, corrected 2026-12-13): the art's main saturated hue, the same art its
     /// background dots come from; never the logo. No saturated hue: gold.

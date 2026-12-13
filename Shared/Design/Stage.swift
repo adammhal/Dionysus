@@ -4,7 +4,8 @@ import SwiftUI
 // wine is the action, ivy means it's yours.
 extension Theme {
     /// Warm tungsten: the stage light.
-    static let lamp = Color(red: 243 / 255, green: 217 / 255, blue: 164 / 255)
+    /// No gold anywhere (v1.7 item 14, 2026-12-13): the colourless fallback is a warm off-white.
+    static let lamp = Color(red: 236 / 255, green: 228 / 255, blue: 214 / 255)
 }
 
 /// One soft pool of warm light. No rays. Sized by its frame.

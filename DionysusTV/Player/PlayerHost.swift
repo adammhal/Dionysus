@@ -535,7 +535,7 @@ struct PlayerHost: View {
                 .disabled(sheetOpen)
             controls
             if sheetOpen { sheet.transition(.opacity.combined(with: .offset(y: 30))) }
-            if session.waiting && session.phase == .playing { WaitRing().frame(width: PW, height: PH) }
+            if session.waiting && session.phase == .playing { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
             if case .failed = session.phase { failed }
         }
         .frame(width: PW, height: PH, alignment: .topLeading)

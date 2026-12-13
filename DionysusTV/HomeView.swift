@@ -249,8 +249,8 @@ struct HomeHero: View {
                 .lineLimit(2).frame(width: 760, alignment: .leading).padding(.top, 12)
             if let entry, entry.progress > 0 {
                 HStack(spacing: 20) {
-                    Capsule().fill(Color.white.opacity(0.12)).frame(width: 300, height: 6)
-                        .overlay(alignment: .leading) { Capsule().fill(dot).frame(width: 300 * entry.progress, height: 6) }
+                    Capsule().fill(dot.opacity(0.45)).frame(width: 300, height: 6)
+                        .overlay(alignment: .leading) { Capsule().fill(Accent.lit(dot)).frame(width: 300 * entry.progress, height: 6) }
                     if let m = entry.minutesLeft {
                         Text("\(m) min left").font(.system(size: 20)).foregroundStyle(Theme.ink3)
                     }
@@ -347,7 +347,7 @@ struct LandscapeCard: View {
             }
             .padding(14)
             if progress > 0 {
-                Capsule().fill(dot).frame(width: 400 * progress, height: 4)
+                Capsule().fill(Accent.lit(dot)).frame(width: 400 * progress, height: 4)
                     .frame(width: 400, height: 225, alignment: .bottomLeading)
             }
         }

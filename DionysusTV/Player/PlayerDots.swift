@@ -5,7 +5,7 @@ import SwiftUI
 // re-rendering anything; the Canvas reads it every frame.
 
 let PW: Double = 1920, PH: Double = 1080
-private let gold = Color(red: 243 / 255, green: 217 / 255, blue: 164 / 255)
+private let gold = Theme.lamp
 /// The lamp, darkened: not-yet-loaded dots, so they stay apart from the grey buffered ones on any picture.
 private let deepGold = Color(red: 150 / 255, green: 118 / 255, blue: 62 / 255)
 
@@ -26,7 +26,7 @@ private let liftHeight = 13.0
 final class PlayDots {
     /// The title's accent (v1.7 items 5 and 11), resolved before the player opens: the sphere, the ring, the
     /// scrub head, chapter marks and the unwatched dots take it; watched dots stay white.
-    var accent: Color = Color(red: 243 / 255, green: 217 / 255, blue: 164 / 255)
+    var accent: Color = Theme.lamp
     struct Dot {
         let ux, uy, uz: Double; let delay: Double
         var slotX = 0.0, slotY = 0.0
@@ -311,7 +311,7 @@ final class PlayDots {
             else if let r = introRange, r.contains(ts) { dot(&intro, x, y, 2) }
             else { dot(&rest, x, y, 2) }
         }
-        ctx.fill(played, with: .color(.white.opacity(0.95)))
+        ctx.fill(played, with: .color(Accent.lit(accent)))
         // buffered reads as grey, not loaded as a darker gold, so the three hold apart over a bright picture too
         ctx.fill(buffered, with: .color(.white.opacity(0.6)))
         ctx.fill(intro, with: .color(accent.opacity(0.62)))
@@ -322,6 +322,7 @@ final class PlayDots {
 
 /// The waiting ring (v1.4 item 9): a small chase of dots at the centre while a stall or a switch runs.
 struct WaitRing: View {
+    var colour: Color = Theme.lamp
     var body: some View {
         TimelineView(.animation) { tl in
             Canvas { ctx, size in
@@ -332,7 +333,7 @@ struct WaitRing: View {
                     let b = pow(1 - phase, 3)
                     let r = 2.0 + 2.2 * b
                     ctx.fill(Path(ellipseIn: CGRect(x: c.x + cos(a) * 34 - r, y: c.y + sin(a) * 34 - r, width: 2 * r, height: 2 * r)),
-                             with: .color(gold.opacity(0.25 + 0.75 * b)))
+                             with: .color(colour.opacity(0.25 + 0.75 * b)))
                 }
             }
         }
