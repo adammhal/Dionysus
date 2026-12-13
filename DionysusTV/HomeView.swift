@@ -261,7 +261,7 @@ struct HomeHero: View {
                         router.openSources = SourcesRequest(item: item, season: nil, episode: nil)
                     }
                 } label: {
-                    Label(entry?.isEpisode == true ? "Play" : "Sources", systemImage: entry?.isEpisode == true ? "play.fill" : "bolt.fill")
+                    Text(entry?.isEpisode == true ? "Play" : "Sources").lineLimit(1).fixedSize()
                 }
                 .buttonStyle(ActionStyle(primary: true))
                 .frame(width: 200, height: 66)
@@ -271,7 +271,7 @@ struct HomeHero: View {
             }
             .padding(.top, 30)
         }
-        .frame(width: 760, height: 660, alignment: .bottomLeading)
+        .frame(width: 760, height: 590, alignment: .bottomLeading)
         .padding(.leading, 120)
         .padding(.top, 170)
         .frame(height: 760, alignment: .topLeading)
