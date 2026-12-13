@@ -45,7 +45,7 @@ final class TitleModel: ObservableObject {
 }
 
 struct TitleView: View {
-    enum Spot: Hashable { case resume, episodes, sources, source(Int), all, card(season: Int, episode: Int) }
+    enum Spot: Hashable { case resume, episodes, sources, source(Int), all, card(season: Int, episode: Int), dPlay, dSources, person(Int) }
 
     @StateObject private var model: TitleModel
     @EnvironmentObject private var router: TVRouter
@@ -61,6 +61,14 @@ struct TitleView: View {
     @State private var tint = Theme.lamp
     @State private var panel = false
     @State private var panelSources: SourcesModel?
+    /// The episode detail (v1.1), when an episode is held.
+    struct Lift { let season: Int; let index: Int; let episode: Episode; let from: LiftFrom }
+    @State private var lift: Lift?
+    @State private var lifted = false
+    @State private var shown = false
+    @State private var closing = false
+    @State private var liftExtras: EpisodeExtras?
+    @State private var liftSources: SourcesModel?
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
 
@@ -93,6 +101,14 @@ struct TitleView: View {
                 }
                 .offset(y: inSeasons ? -g.size.height : 0)
                 .animation(slide, value: inSeasons)
+                .disabled(lift != nil)
+                if let l = lift, let m = liftSources {
+                    EpisodePanel(show: model.item, episode: l.episode, from: l.from, lifted: lifted, shown: shown, closing: closing,
+                                 tint: tint, extras: liftExtras, sources: m,
+                                 play: { play(season: l.season, episode: l.index) },
+                                 allSources: { router.openSources = m.request },
+                                 focus: $focus)
+                }
             }
             .coordinateSpace(name: "stage")
         }
@@ -113,12 +129,20 @@ struct TitleView: View {
                 season = sn; spot[sn] = ep
                 try? await Task.sleep(for: .milliseconds(1200))
                 focus = .card(season: sn, episode: ep)
+                // -episode: then hold it, to see the detail
+                if a.contains("-episode") {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    openEpisode(season: sn, index: ep)
+                }
             }
             #endif
         }
-        .onChange(of: focus) { _, f in stage.focused = f; moved(f) }
+        .onChange(of: focus) { _, f in
+            if lift != nil { stage.focused = "panel"; return }
+            stage.focused = f; moved(f)
+        }
         // Back from the seasons returns to the show; Back from the show leaves it
-        .onExitCommand(perform: panel ? { withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : nil)
+        .onExitCommand(perform: lift != nil ? { closeEpisode() } : panel ? { withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : nil)
         .onChange(of: panel) { _, open in if open { openPanel() } }
         .onChange(of: inSeasons) { _, s in if s { stage.text["meta"] = nil; stage.text["overview"] = nil } }
     }
@@ -213,7 +237,9 @@ struct TitleView: View {
                 ForEach(Array(eps.enumerated()), id: \.element.id) { i, ep in
                     // every card is built, so the row only ever slides; the art loads for the ones near focus
                     V1EpisodeCard(episode: ep, fallback: model.item.backdropPath, focused: focus == .card(season: n, episode: i),
-                                  near: i >= at - 2 && i <= at + 5) {
+                                  near: i >= at - 2 && i <= at + 5,
+                                  hidden: lift?.season == n && lift?.index == i,
+                                  onHold: { openEpisode(season: n, index: i) }) {
                         play(season: n, episode: i)
                     }
                     .focused($focus, equals: .card(season: n, episode: i))
@@ -254,6 +280,50 @@ struct TitleView: View {
             focus = m.rows.isEmpty ? .all : .source(0)
             if m.rows.isEmpty { await m.load() }
             if focus == .all, !m.rows.isEmpty { focus = .source(0) }
+        }
+    }
+
+    // MARK: episode detail
+
+    /// Long-press: the panel grows out of this card. The lifted parts start where the card draws them.
+    private func openEpisode(season s: Int, index i: Int) {
+        guard lift == nil, let ep = model.episodes[s]?[safe: i], let f = stage.frames[Spot.card(season: s, episode: i)] else { return }
+        let still = CGRect(x: f.minX, y: f.minY, width: V1.card.width, height: V1.card.height)
+            .insetBy(dx: -V1.card.width * 0.035, dy: -V1.card.height * 0.035)
+        let nameY = f.minY + V1.card.height + 16 + 10
+        let from = LiftFrom(still: still, name: CGRect(x: f.minX, y: nameY, width: V1.card.width, height: 29),
+                            overview: CGRect(x: f.minX, y: nameY + 29 + 6, width: V1.card.width, height: 54))
+        let m = SourcesModel(request: SourcesRequest(item: model.item, season: s, episode: ep.episodeNumber))
+        liftSources = m; liftExtras = nil
+        lifted = false; shown = false; closing = false
+        lift = Lift(season: s, index: i, episode: ep, from: from)
+        // the field parts round the panel
+        stage.frames["panel"] = Panel.rect; stage.focused = "panel"; stage.settled = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(30))
+            withAnimation(Panel.open) { lifted = true }
+            shown = true
+            try? await Task.sleep(for: .milliseconds(160))
+            focus = .dPlay
+        }
+        Task { liftExtras = await EpisodeExtrasService.shared.extras(show: model.item.id, season: s, episode: ep.episodeNumber) }
+        Task { await m.load() }
+    }
+
+    /// Text leaves first; then the surface and the lifted parts return in 0.52 s with no bounce, and the row's card
+    /// takes over in the same frame.
+    private func closeEpisode() {
+        guard let l = lift, !closing else { return }
+        closing = true; shown = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            withAnimation(Panel.close) { lifted = false }
+            try? await Task.sleep(for: .milliseconds(530))
+            lift = nil; closing = false
+            stage.focused = Spot.card(season: l.season, episode: l.index)
+            try? await Task.sleep(for: .milliseconds(30))
+            focus = .card(season: l.season, episode: l.index)
+            settle()
         }
     }
 
@@ -309,13 +379,17 @@ struct V1EpisodeCard: View {
     let fallback: String?
     let focused: Bool
     var near = true
+    var hidden = false
+    var onHold: (() -> Void)?
     let action: () -> Void
+    /// A hold opens the detail; the release after it must not also play.
+    @State private var held = false
     /// Once near, the art stays, so sliding back never blanks a card.
     @State private var seen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Button(action: action) {
+            Button { if held { held = false } else { action() } } label: {
                 Art(url: (near || seen) ? tmdbURL(episode.stillPath ?? fallback, "w780") : nil)
                     .frame(width: V1.card.width, height: V1.card.height)
                     .background(Color.white.opacity(0.05))
@@ -329,6 +403,8 @@ struct V1EpisodeCard: View {
                     .animation(V1.spatial, value: focused)
             }
             .buttonStyle(V1CardPress())
+            // v1.1: a long-press opens the episode, a plain click plays
+            .onLongPressGesture(minimumDuration: 0.5) { held = true; onHold?() }
             .onChange(of: near, initial: true) { _, n in if n { seen = true } }
             .focusEffectDisabled()
             VStack(alignment: .leading, spacing: 6) {
@@ -342,6 +418,8 @@ struct V1EpisodeCard: View {
             .offset(y: focused ? 10 : 0)
             .animation(V1.fade, value: focused)
         }
+        // lifted into the panel: the panel draws it until it lands back
+        .opacity(hidden ? 0 : 1)
     }
 }
 
