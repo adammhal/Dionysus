@@ -60,7 +60,7 @@ struct TitleView: View {
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
 
-    /// DEBUG: the wheel is on screen before focus moves, so a programmatic focus can reach a card.
+    /// The seasons are on screen before focus moves to a card, so the focus can reach it.
     @State private var showSeasons = false
     private var inSeasons: Bool { if case .card = focus { return true }; return showSeasons }
 
@@ -107,6 +107,8 @@ struct TitleView: View {
             #endif
         }
         .onChange(of: focus) { _, f in stage.focused = f; moved(f) }
+        // Back from the seasons returns to the show; Back from the show leaves it
+        .onExitCommand(perform: inSeasons ? { leaveSeasons() } : nil)
         .onChange(of: inSeasons) { _, s in if s { stage.text["header"] = nil } }
     }
 
@@ -144,7 +146,7 @@ struct TitleView: View {
                 .focused($focus, equals: .resume)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[Spot.resume] = $0 }
                 if model.item.isShow {
-                    Button { focus = .card(season: season, episode: spot[season] ?? 0) } label: { Text("Episodes") }
+                    Button { enterSeasons() } label: { Text("Episodes") }
                         .buttonStyle(V1ActionStyle())
                         .focusEffectDisabled()
                         .focused($focus, equals: .episodes)
@@ -157,6 +159,8 @@ struct TitleView: View {
         .padding(.leading, V1.margin).padding(.bottom, 120)
         .focusSection()
         .defaultFocus($focus, .resume)
+        // the seasons sit a screen below, out of the focus engine's reach: down slides them in, then focuses
+        .onMoveCommand { if $0 == .down, model.item.isShow { enterSeasons() } }
     }
 
     /// Until watch state syncs from the server, resume is the first episode of the first season.
@@ -230,8 +234,25 @@ struct TitleView: View {
 
     // MARK: focus
 
+    private func enterSeasons() {
+        guard !inSeasons else { return }
+        showSeasons = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            focus = .card(season: season, episode: spot[season] ?? 0)
+        }
+    }
+
+    private func leaveSeasons() {
+        showSeasons = false
+        focus = .resume
+    }
+
     private func moved(_ f: Spot?) {
-        guard case .card(let s, let e)? = f else { settle(); return }
+        guard case .card(let s, let e)? = f else {
+            if f == .resume || f == .episodes { showSeasons = false }
+            settle(); return
+        }
         spot[s] = e
         if s != season {
             season = s; turning = true
