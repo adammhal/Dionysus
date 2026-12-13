@@ -126,6 +126,8 @@ struct ShowScreen: View {
     /// The show body's height now, and at rest (3-line overview), which anchors it above the divider.
     @State private var bodyH: CGFloat = 220
     @State private var restH: CGFloat = 220
+    @State private var shortOvH: CGFloat = 60
+    @State private var fullOvH: CGFloat = 60
     /// A vertical drag owns the gesture: the episode rows hold still and keep their episode.
     @State private var vLock = false
     @State private var spotAtDrag: [Int: Int] = [:]
@@ -237,8 +239,7 @@ struct ShowScreen: View {
             Text(meta).font(.system(size: 14, weight: .medium)).foregroundStyle(V12.ink2)
                 .padding(.bottom, 10)
                 .clears("meta", stage)
-            Text(model.item.underlyingMedia.overview).font(.system(size: 15)).lineSpacing(3).foregroundStyle(V12.ink2)
-                .lineLimit(tucked > 0.55 ? 20 : 3)
+            overview(tucked)
                 .clears("overview", stage)
             actions.padding(.top, 18).clears("actions", stage)
         }
@@ -246,11 +247,31 @@ struct ShowScreen: View {
         .frame(width: width, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
             bodyH = h
-            if ph.stop != .tuck { restH = h }
+            if tuckedness < 0.01 { restH = h }
         }
         .offset(y: bodyTop)
         .contentShape(Rectangle())
         .onTapGesture { if ph.stop == .tuck { ph.snap(.mini) } }
+    }
+
+    /// The overview opens with the divider: its height runs from three lines to the whole text as the divider
+    /// moves, so the buttons under it glide instead of jumping. Near closed, the three-line version (with its
+    /// ellipsis) takes over.
+    private func overview(_ tucked: CGFloat) -> some View {
+        let text = Text(model.item.underlyingMedia.overview).font(.system(size: 15)).lineSpacing(3).foregroundStyle(V12.ink2)
+        let e = tucked * tucked * (3 - 2 * tucked)
+        let h = shortOvH + (fullOvH - shortOvH) * e
+        let closed = Double(max(0, min(1, 1 - tucked / 0.12)))
+        return ZStack(alignment: .topLeading) {
+            text.lineLimit(20).fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullOvH = $0 }
+                .opacity(1 - closed)
+            text.lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortOvH = $0 }
+                .opacity(closed)
+        }
+        .frame(height: max(shortOvH, h), alignment: .top)
+        .clipped()
     }
 
     private var meta: String {
