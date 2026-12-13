@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		F082400C2E3BE68E0070A0C2 /* TVServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F082400B2E3BE68E0070A0C2 /* TVServices.framework */; };
 		F08240132E3BE68E0070A0C2 /* DionysusTopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F08240092E3BE68D0070A0C2 /* DionysusTopShelf.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D10A00000000000000000Y03 /* YouTubeKit in Frameworks */ = {isa = PBXBuildFile; productRef = D10A00000000000000000Y02 /* YouTubeKit */; };
+		D10A00000000000000000A03 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = D10A00000000000000000A02 /* AetherEngine */; };
 		F082401C2E3BF3670070A0C2 /* ColorThiefSwift in Frameworks */ = {isa = PBXBuildFile; productRef = F082401B2E3BF3670070A0C2 /* ColorThiefSwift */; };
 		F085E5BB2E35FADD00C84043 /* ColorThiefSwift in Frameworks */ = {isa = PBXBuildFile; productRef = F085E5BA2E35FADD00C84043 /* ColorThiefSwift */; };
 		F085E5BD2E35FB2D00C84043 /* ColorThiefSwift in Frameworks */ = {isa = PBXBuildFile; productRef = F085E5BC2E35FB2D00C84043 /* ColorThiefSwift */; };
@@ -286,6 +288,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				F085E5BB2E35FADD00C84043 /* ColorThiefSwift in Frameworks */,
+				D10A00000000000000000Y03 /* YouTubeKit in Frameworks */,
+				D10A00000000000000000A03 /* AetherEngine in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -486,6 +490,8 @@
 			name = DionysusTV;
 			packageProductDependencies = (
 				F085E5BA2E35FADD00C84043 /* ColorThiefSwift */,
+				D10A00000000000000000Y02 /* YouTubeKit */,
+				D10A00000000000000000A02 /* AetherEngine */,
 			);
 			productName = DionysusTV;
 			productReference = F085E5822E35490900C84043 /* DionysusTV.app */;
@@ -631,6 +637,8 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				F085E5B92E35FADC00C84043 /* XCRemoteSwiftPackageReference "ColorThiefSwift" */,
+				D10A00000000000000000Y01 /* XCRemoteSwiftPackageReference "YouTubeKit" */,
+				D10A00000000000000000A01 /* XCRemoteSwiftPackageReference "AetherEngine" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F085E5402E32EB8F00C84043 /* Products */;
@@ -1492,9 +1500,35 @@
 				minimumVersion = 0.5.0;
 			};
 		};
+		D10A00000000000000000Y01 /* XCRemoteSwiftPackageReference "YouTubeKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/alexeichhorn/YouTubeKit";
+			requirement = {
+				kind = upToNextMinorVersion;
+				minimumVersion = 0.2.0;
+			};
+		};
+		D10A00000000000000000A01 /* XCRemoteSwiftPackageReference "AetherEngine" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/superuser404notfound/AetherEngine";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 7.79.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		D10A00000000000000000Y02 /* YouTubeKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D10A00000000000000000Y01 /* XCRemoteSwiftPackageReference "YouTubeKit" */;
+			productName = YouTubeKit;
+		};
+		D10A00000000000000000A02 /* AetherEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D10A00000000000000000A01 /* XCRemoteSwiftPackageReference "AetherEngine" */;
+			productName = AetherEngine;
+		};
 		F082401B2E3BF3670070A0C2 /* ColorThiefSwift */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = F085E5B92E35FADC00C84043 /* XCRemoteSwiftPackageReference "ColorThiefSwift" */;
