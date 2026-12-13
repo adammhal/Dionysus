@@ -67,19 +67,26 @@ struct TitleView: View {
     /// The focused season's row top on screen, and the distance between rows (v1.1: 585).
     private let line: CGFloat = 300
     private let gap: CGFloat = 585
+    /// The page slide between the title and the seasons: a full screen, so it needs a real spring.
+    private let slide = Animation.spring(response: 0.75, dampingFraction: 0.86)
 
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
                 V1.page.ignoresSafeArea()
-                art(g.size).opacity(inSeasons ? 0.0 : 1).animation(V1.fade, value: inSeasons)
+                // one long page: the art and the title slide up together and the seasons come in under them
+                art(g.size)
+                    .offset(y: inSeasons ? -g.size.height : 0)
+                    .animation(slide, value: inSeasons)
                 DotFieldView(stage: stage)
                 VStack(alignment: .leading, spacing: 0) {
                     header.frame(height: g.size.height, alignment: .bottomLeading)
-                    wheel(g.size).frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+                    // clipped to its own screen: the rows above the focused season sit at negative offsets and
+                    // would otherwise draw over the title
+                    wheel(g.size).frame(width: g.size.width, height: g.size.height, alignment: .topLeading).clipped()
                 }
                 .offset(y: inSeasons ? -g.size.height : 0)
-                .animation(.smooth(duration: 0.6), value: inSeasons)
+                .animation(slide, value: inSeasons)
             }
             .coordinateSpace(name: "stage")
         }
