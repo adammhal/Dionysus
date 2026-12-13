@@ -5,8 +5,12 @@ import AetherEngine
 /// what the file is, what the engine chose, and the tracks. For testing formats, not for looks.
 struct PlayerScreen: View {
     let engine: AetherEngine
-    let torrent: RD.Torrent
+    @State var torrent: RD.Torrent
+    /// Other copies of the same title in the library (1080p and 4K), to switch to without leaving.
+    @State var others: [RD.Torrent] = []
     @Environment(\.dismiss) private var dismiss
+    @State private var switchTime: Double?
+    @State private var switching = false
 
     @State private var state: PlaybackState = .idle
     @State private var time: Double = 0
@@ -24,6 +28,7 @@ struct PlayerScreen: View {
     @State private var started = Date()
     @State private var firstFrame: Double?
     @State private var hud = true
+    @State private var originalLanguage: String?
 
     var body: some View {
         ZStack {
@@ -33,12 +38,21 @@ struct PlayerScreen: View {
             if hud { panel.transition(.opacity) }
         }
         .task { await start() }
+        .task {
+            // DEBUG -switchTo "<part of a name>" -switchAt <seconds>: switch by itself, for the simulator
+            let a = ProcessInfo.processInfo.arguments
+            guard let i = a.firstIndex(of: "-switchTo"), i + 1 < a.count,
+                  let target = others.first(where: { $0.filename.localizedCaseInsensitiveContains(a[i + 1]) }) else { return }
+            let at = a.firstIndex(of: "-switchAt").flatMap { $0 + 1 < a.count ? Double(a[$0 + 1]) : nil } ?? 20
+            while time < at { try? await Task.sleep(for: .milliseconds(250)) }
+            await switchTo(target)
+        }
         .onDisappear { engine.stop() }
         .onReceive(engine.$state) { s in
             state = s
             if s == .playing, firstFrame == nil {
                 firstFrame = Date().timeIntervalSince(started)
-                preferEnglish()
+                Task { await applyLanguageRule() }
             }
         }
         .onReceive(engine.clock.$currentTime) { time = $0 }
@@ -65,17 +79,42 @@ struct PlayerScreen: View {
         #endif
     }
 
-    /// Dionysus rule under test: English audio when the file has it, whatever its default is.
-    /// DEBUG -sub turns on the first subtitle track (English first), to see how it is drawn.
-    private func preferEnglish() {
-        let english = audio.filter { ["eng", "en"].contains($0.language?.lowercased() ?? "") && !$0.isCommentary }
-        if let current = audio.first(where: { $0.id == activeAudio }), !["eng", "en"].contains(current.language?.lowercased() ?? ""),
-           let best = english.max(by: { ($0.channels, $0.isAtmos ? 1 : 0) < ($1.channels, $1.isAtmos ? 1 : 0) }) {
+    /// Adam's rule (2026-12-12): always the original language's audio, always with full English subtitles
+    /// (never a forced, signs-only track). Original language from TMDB; English when unknown.
+    private func applyLanguageRule() async {
+        let original = await TMDBLang.original(for: torrent.filename) ?? "en"
+        originalLanguage = original
+        let wanted = audio.filter { TMDBLang.same($0.language, original) && !$0.isCommentary }
+        if let current = audio.first(where: { $0.id == activeAudio }), !TMDBLang.same(current.language, original),
+           let best = wanted.max(by: { ($0.channels, $0.isAtmos ? 1 : 0) < ($1.channels, $1.isAtmos ? 1 : 0) }) {
             engine.selectAudioTrack(index: best.id)
         }
-        if ProcessInfo.processInfo.arguments.contains("-sub"), let t = subs.first(where: { ["eng", "en"].contains($0.language?.lowercased() ?? "") }) ?? subs.first {
-            engine.selectSubtitleTrack(index: t.id)
+        let english = subs.filter { TMDBLang.same($0.language, "en") && !$0.isForced }
+        // full English, not SDH when there is a plain one
+        if let t = english.first(where: { !$0.isHearingImpaired }) ?? english.first { engine.selectSubtitleTrack(index: t.id) }
+    }
+
+    /// Same moment, other copy: note the position, get the other stream, load it there.
+    private func switchTo(_ t: RD.Torrent) async {
+        let at = time
+        let began = Date()
+        switching = true
+        do {
+            let s = try await RD.stream(for: t)
+            guard let url = URL(string: s.download) else { return }
+            others = others.filter { $0.id != t.id } + [torrent]
+            torrent = t
+            stream = s
+            firstFrame = nil
+            started = Date()
+            try await engine.load(url: url, startPosition: at)
+            engine.play()
+            while state != .playing { try? await Task.sleep(for: .milliseconds(50)) }
+            switchTime = Date().timeIntervalSince(began)
+        } catch {
+            problem = "Switch failed: \(error)"
         }
+        switching = false
     }
 
     private func start() async {
@@ -116,11 +155,12 @@ struct PlayerScreen: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(stream?.filename ?? torrent.filename).font(.headline).lineLimit(2)
             Group {
-                row("State", "\(state)" + (firstFrame.map { String(format: "  ·  first frame %.1f s", $0) } ?? ""))
+                row("State", "\(state)" + (firstFrame.map { String(format: "  ·  first frame %.1f s", $0) } ?? "")
+                    + (switching ? "  ·  switching…" : "") + (switchTime.map { String(format: "  ·  last switch %.1f s", $0) } ?? ""))
                 row("Time", "\(fmt(time)) / \(fmt(duration))")
                 row("Video", "source \(source)  →  output \(output)")
                 row("Audio", "\(decoder ?? "-")  ·  " + (audio.first { $0.id == activeAudio }.map(describe) ?? "-"))
-                row("Subtitle", subs.first { $0.id == activeSub }.map(describe) ?? "off")
+                row("Subtitle", (subs.first { $0.id == activeSub }.map(describe) ?? "off") + "  ·  original language \(originalLanguage ?? "?")")
                 if let problem { Text(problem).foregroundStyle(.red).lineLimit(4) }
             }
             .font(.system(size: 22, design: .monospaced))
@@ -134,6 +174,11 @@ struct PlayerScreen: View {
                 Menu("Subtitles (\(subs.count))") {
                     Button("Off") { engine.clearSubtitle() }
                     ForEach(subs) { t in Button(describe(t)) { engine.selectSubtitleTrack(index: t.id) } }
+                }
+                if !others.isEmpty {
+                    Menu("Switch (\(others.count))") {
+                        ForEach(others) { o in Button(LibraryList.kind(o.filename) + "  ·  " + o.filename) { Task { await switchTo(o) } } }
+                    }
                 }
                 Button("Hide") { withAnimation { hud = false } }
                 Button("Close") { dismiss() }

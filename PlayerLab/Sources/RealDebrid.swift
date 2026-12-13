@@ -48,3 +48,35 @@ enum RD {
         return try JSONDecoder().decode(Unrestricted.self, from: data)
     }
 }
+
+
+/// The title's original language from TMDB ("ja", "en"), from a release name.
+enum TMDBLang {
+    static func original(for filename: String) async -> String? {
+        let key = UserDefaults.standard.string(forKey: "tmdbApiKey").flatMap { $0.isEmpty ? nil : $0 } ?? Secrets.tmdbApiKey
+        let title = cleanTitle(filename)
+        guard !title.isEmpty, var c = URLComponents(string: "https://api.themoviedb.org/3/search/multi") else { return nil }
+        c.queryItems = [.init(name: "api_key", value: key), .init(name: "query", value: title)]
+        guard let url = c.url, let (data, _) = try? await URLSession.shared.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = json["results"] as? [[String: Any]] else { return nil }
+        // the most popular title of that name (the real app knows the exact title; this is the lab's guess)
+        return results.filter { ["movie", "tv"].contains($0["media_type"] as? String ?? "") }
+            .max { ($0["popularity"] as? Double ?? 0) < ($1["popularity"] as? Double ?? 0) }?["original_language"] as? String
+    }
+
+    /// "[Judas] JoJo - S06E03.mkv" -> "JoJo"; "The.Drama.2026.2160p..." -> "The Drama"
+    static func cleanTitle(_ n: String) -> String {
+        var t = n.replacingOccurrences(of: #"\[[^\]]*\]|\([^)]*\)"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: "[._]", with: " ", options: .regularExpression)
+        if let r = t.range(of: #"\b(S\d{1,2}E?\d{0,3}|(19|20)\d{2}|2160p|1080p|720p|4K)\b|\s-\s"#, options: [.regularExpression, .caseInsensitive]) { t = String(t[..<r.lowerBound]) }
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Track tags are ISO 639-2 ("jpn", "fre" or "fra"); TMDB gives 639-1 ("ja"). Compare as 639-1.
+    static func same(_ track: String?, _ original: String) -> Bool {
+        guard let track, !track.isEmpty else { return false }
+        let a = Locale.LanguageCode(track.lowercased()).identifier(.alpha2) ?? track.lowercased()
+        return a == original.lowercased() || (track.lowercased() == "fre" && original == "fr") || (track.lowercased() == "ger" && original == "de")
+    }
+}

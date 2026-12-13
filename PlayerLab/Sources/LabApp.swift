@@ -44,7 +44,10 @@ struct LibraryList: View {
             .task { await load() }
             .refreshable { await load() }
         }
-        .fullScreenCover(item: $playing) { t in PlayerScreen(engine: engine, torrent: t) }
+        .fullScreenCover(item: $playing) { t in
+            PlayerScreen(engine: engine, torrent: t,
+                         others: items.filter { $0.id != t.id && TMDBLang.cleanTitle($0.filename).lowercased() == TMDBLang.cleanTitle(t.filename).lowercased() })
+        }
     }
 
     private func load() async {
