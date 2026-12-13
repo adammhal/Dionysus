@@ -163,6 +163,24 @@ struct TVRootView: View {
     @EnvironmentObject private var router: TVRouter
 
     var body: some View {
+        ZStack {
+        tabs
+            // under the player the page stays on screen (its dots fly into the sphere and back), but out of reach
+            .disabled(router.play != nil)
+        if let p = router.play {
+            // a layer over the page, not a cover: the page is really there while the dots leave and come home
+            PlayerHost(request: p, origin: router.playOrigin, close: {
+                router.playStage?.handOff(false)
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { router.play = nil }
+            })
+            .id(p.id)
+            .zIndex(1)
+        }
+        }
+    }
+
+    private var tabs: some View {
         TabView(selection: $router.tab) {
             Tab("Search", systemImage: "magnifyingglass", value: TVTab.search) { SearchView() }
             Tab("Home", systemImage: "house.fill", value: TVTab.home) { HomeView() }
@@ -178,8 +196,6 @@ struct TVRootView: View {
         .tint(Theme.lamp)
         .fullScreenCover(item: $router.openSources) { SourcesView(request: $0) }
         .fullScreenCover(item: $router.trailer) { TrailerView(item: $0) }
-        .fullScreenCover(item: $router.play, onDismiss: { router.playStage?.handOff(false) }) {
-            PlayerHost(request: $0, origin: router.playOrigin).presentationBackground(.clear)
-        }
+
     }
 }

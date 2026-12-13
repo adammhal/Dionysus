@@ -109,8 +109,10 @@ enum PlayResolve {
         await progress(0.35)
         let all = (reply.sources ?? []).compactMap { s in s.magnet.map { Candidate(name: s.name, magnet: $0, cached: s.rdCached == true, size: s.size, quality: s.quality) } }
             .filter { !Theatrical.matches($0.name) }
-        let lead = [reply.pick?.pickId, reply.pick?.backupId].compactMap { $0 }
-        let order = lead.compactMap { id in all.first { $0.magnet == id } } + all.filter { $0.cached && !lead.contains($0.magnet) }
+        let lead = [req.source, reply.pick?.pickId, reply.pick?.backupId].compactMap { $0 }
+        var order = lead.compactMap { id in all.first { $0.magnet == id } } + all.filter { $0.cached && !lead.contains($0.magnet) }
+        // the chosen source even when this search did not list it
+        if let m = req.source, !order.contains(where: { $0.magnet == m }) { order.insert(Candidate(name: "Chosen", magnet: m, cached: true, size: nil, quality: nil), at: 0) }
         guard !order.isEmpty else { throw PlayError.noSources }
         let match = req.season.flatMap { s in req.episode.map { String(format: "S%02dE%02d", s, $0) } }
         for (i, c) in order.prefix(4).enumerated() {

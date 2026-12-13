@@ -67,6 +67,9 @@ struct TitleView: View {
     /// v1.6: no playable release means no Play (grey, focus skips it, focus starts on Trailer).
     @State private var release: ReleaseStatus.State = .unknown
     @State private var hasTrailer = false
+    /// Sources: the page for choosing which one Play uses, and the choices made (per episode, or the film).
+    @State private var picking: SourcesRequest?
+    @State private var chosen: [String: Torrent] = [:]
     /// The episode detail (v1.1), when an episode is held.
     struct Lift { let season: Int; let index: Int; let episode: Episode; let from: LiftFrom }
     @State private var lift: Lift?
@@ -122,7 +125,7 @@ struct TitleView: View {
                     EpisodePanel(show: model.item, episode: l.episode, from: l.from, lifted: lifted, shown: shown, closing: closing,
                                  tint: tint, extras: liftExtras, sources: m,
                                  play: { play(season: l.season, episode: l.index) },
-                                 allSources: { router.openSources = m.request },
+                                 allSources: { picking = sourcesFor(season: l.season, index: l.index) },
                                  focus: $focus)
                         .opacity(panelFade)
                         .transition(.identity)
@@ -132,6 +135,11 @@ struct TitleView: View {
         }
         .ignoresSafeArea()
         .toolbar(.hidden, for: .tabBar)
+        .fullScreenCover(item: $picking) { req in
+            SourcePick(request: req, chosen: chosen[pickKey(req.season, req.episode)]?.id) { t in
+                chosen[pickKey(req.season, req.episode)] = t
+            }
+        }
         .task {
             let c = await ArtColour.of(model.item.backdropPath ?? model.item.posterPath)
             withAnimation(.smooth(duration: 0.6)) { tint = c }
@@ -209,6 +217,8 @@ struct TitleView: View {
                         play: { play(season: resumeSeason, episode: spot[resumeSeason] ?? 0) },
                         all: { if let r = panelSources?.request { router.openSources = r } },
                         trailer: hasTrailer ? { router.trailer = model.item } : nil,
+                        openSources: { picking = sourcesFor(season: resumeSeason, index: spot[resumeSeason] ?? 0) },
+                        chosen: chosenLabel(season: resumeSeason, index: spot[resumeSeason] ?? 0),
                         focus: $focus, stage: stage)
             .padding(.top, 8)
         }
@@ -217,6 +227,19 @@ struct TitleView: View {
         .defaultFocus($focus, playable || !hasTrailer ? .resume : .trailer)
         // the seasons sit a screen below, out of the focus engine's reach: down slides them in, then focuses
         .onMoveCommand { if $0 == .down, !panel, model.item.isShow { enterSeasons() } }
+    }
+
+    private func pickKey(_ s: Int?, _ e: Int?) -> String { model.item.isShow ? "\(s ?? 0)-\(e ?? 0)" : "film" }
+    private func sourcesFor(season s: Int, index i: Int) -> SourcesRequest {
+        guard model.item.isShow else { return SourcesRequest(item: model.item, season: nil, episode: nil) }
+        let e = model.episodes[s]?[safe: i]?.episodeNumber ?? i + 1
+        return SourcesRequest(item: model.item, season: s, episode: e)
+    }
+    /// The chosen source in a few words, under the keys.
+    private func chosenLabel(season s: Int, index i: Int) -> String? {
+        let r = sourcesFor(season: s, index: i)
+        guard let t = chosen[pickKey(r.season, r.episode)] else { return nil }
+        return [PlaySession.label(PlayResolve.Candidate(name: t.name, magnet: t.magnet ?? "", cached: t.rdCached == true, size: t.size, quality: t.quality)), t.size].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var playable: Bool { if case .coming = release { return false }; return release != .theatres }
@@ -491,10 +514,11 @@ struct TitleView: View {
         if model.item.isShow {
             let ep = model.episodes[season]?[safe: episode]
             if let d = ReleaseStatus.day(ep?.airDate), d > Date() { return }
-            router.play(PlayRequest(item: model.item, season: season, episode: ep?.episodeNumber ?? episode + 1), from: stage)
+            let n = ep?.episodeNumber ?? episode + 1
+            router.play(PlayRequest(item: model.item, season: season, episode: n, source: chosen[pickKey(season, n)]?.magnet), from: stage)
         } else {
             guard playable else { return }
-            router.play(PlayRequest(item: model.item, season: nil, episode: nil), from: stage)
+            router.play(PlayRequest(item: model.item, season: nil, episode: nil, source: chosen["film"]?.magnet), from: stage)
         }
     }
 }
@@ -564,6 +588,9 @@ struct V1ActionRow: View {
     let play: () -> Void
     let all: () -> Void
     var trailer: (() -> Void)? = nil
+    var openSources: () -> Void = {}
+    /// The source Play will use, when one was chosen.
+    var chosen: String? = nil
     var focus: FocusState<TitleView.Spot?>.Binding
     let stage: FieldStage
     @Namespace private var ns
@@ -601,6 +628,12 @@ struct V1ActionRow: View {
             keyOrPanel
                 .offset(x: keyX)
         }
+        .overlay(alignment: .bottomLeading) {
+            if let chosen {
+                Text(chosen).font(.system(size: 20, weight: .medium)).foregroundStyle(V1.ink2)
+                    .offset(y: 34).transition(.opacity)
+            }
+        }
         // the system picks the label colour, dark on a focused key
     }
 
@@ -622,7 +655,7 @@ struct V1ActionRow: View {
                 .frame(width: 600, alignment: .leading)
                 .v1Glass(tint: V1.page.opacity(0.35), corner: 34, clear: false, id: "src", in: ns)
             } else {
-                Button { withAnimation(.bouncy(duration: 0.45)) { panel = true } } label: {
+                Button { openSources() } label: {
                     Image(systemName: "list.bullet").font(.system(size: 23, weight: .semibold)).keyInk().frame(width: h, height: h)
                 }
                 .v1Key(primary: false, tint: tint, corner: r, id: "src", in: ns)

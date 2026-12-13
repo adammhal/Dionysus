@@ -47,6 +47,8 @@ final class PlayDots {
     // the intro
     /// 0 to 1 while a cold start resolves: the sphere brightens and swells 12% with it.
     var progress = 0.0
+    /// What the sphere and ring show: eases toward `progress`, so a step never jumps the shape.
+    private(set) var shown = 0.0
     /// When the dots begin to land (model time), once the picture is ready.
     private(set) var landAt: Double?
     var landed: Bool { landAt.map { t >= $0 + landingLen } ?? false }
@@ -59,12 +61,15 @@ final class PlayDots {
     var runLevel = 0, runDir = 0
     var showsEndTime = false
     var controlsOn = false, dotsAlpha = 0.0
+    /// The words on the scrubber fade with the dots, frame by frame (no pop).
+    private(set) var uiAlpha = 0.0
     var lastInput = Date.distantPast, lastScrub = Date.distantPast, lastMove = Date.distantPast, moveRun = 0
     var glideFrom: Double?, glideT = 0.0
     var bump = 4.0, crest = -1.0, crestV = 0.0
     var liftTarget = 300.0, sheetOpen = false, chaptersTab = false, focusChapter: Int?, lift = 0.0
     /// Set by the view when the user confirms a scrub; the view seeks the engine.
     var pendingSeek: Double?
+    var playAfterSeek = false
 
     private(set) var t = 0.0
     private var start: Date?, last: Date?
@@ -101,7 +106,7 @@ final class PlayDots {
             x += (rx - x) * b; y += (ry - y) * b
             // lit along the ring up to the progress, clockwise from the top
             var frac = (a + .pi / 2).truncatingRemainder(dividingBy: 2 * .pi) / (2 * .pi); if frac < 0 { frac += 1 }
-            depth = depth * (1 - b) + (frac <= progress ? 1 : -0.6) * b
+            depth = depth * (1 - b) + (frac <= shown ? 1 : -0.6) * b
         }
         return (x, y, depth, f)
     }
@@ -131,7 +136,7 @@ final class PlayDots {
         }
         landAt = at
         // each dot lands from wherever it is then (on the sphere or on the ring)
-        for i in dots.indices { let p = early(dots[i], at + dots[i].delay, swell: 1 + 0.12 * progress); dots[i].sx = p.0; dots[i].sy = p.1 }
+        for i in dots.indices { let p = early(dots[i], at + dots[i].delay, swell: 1 + 0.12 * shown); dots[i].sx = p.0; dots[i].sy = p.1 }
     }
 
     /// Back before the picture: the dots go home to the page, each from where it is.
@@ -140,7 +145,7 @@ final class PlayDots {
     func goHome() {
         guard leaveAt == nil else { return }
         for i in dots.indices {
-            let p = landAt.map { landPos(dots[i], t, $0) } ?? { let e = early(dots[i], t, swell: 1 + 0.12 * progress); return (e.0, e.1) }()
+            let p = landAt.map { landPos(dots[i], t, $0) } ?? { let e = early(dots[i], t, swell: 1 + 0.12 * shown); return (e.0, e.1) }()
             dots[i].sx = p.0; dots[i].sy = p.1
         }
         leaveAt = t
@@ -178,6 +183,8 @@ final class PlayDots {
         let dt = min(0.1, max(0, date.timeIntervalSince(last ?? date)))
         last = date
         t = date.timeIntervalSince(start ?? date)
+        shown += (progress - shown) * min(1, dt * 2.5)
+        uiAlpha += ((controlsOn || scrubPos != nil || sheetOpen ? 1 : 0) - uiAlpha) * min(1, dt * 5)
         if scrubPos == nil && glideFrom == nil { playhead = engineTime }
         if runLevel > 0, let p = scrubPos { scrubPos = min(duration, max(0, p + Double(runDir) * [0, 15, 45, 120][runLevel] * dt)); lastScrub = date }
         if glideFrom != nil { glideT += dt; if glideT >= 0.55 { glideFrom = nil } }
@@ -213,7 +220,7 @@ final class PlayDots {
 
     private func landPos(_ d: Dot, _ time: Double, _ land: Double) -> (Double, Double) {
         let ts = land + d.delay
-        guard time >= ts else { let e = early(d, time, swell: 1 + 0.12 * progress); return (e.0, e.1) }
+        guard time >= ts else { let e = early(d, time, swell: 1 + 0.12 * shown); return (e.0, e.1) }
         let u = time - ts
         let f = exp(-springZeta * springW * u) * (cos(springWd * u) + springZeta * springW / springWd * sin(springWd * u))
         return (d.slotX + (d.sx - d.slotX) * f, d.slotY + (d.sy - d.slotY) * f)
@@ -234,7 +241,7 @@ final class PlayDots {
     private func drawIntro(_ ctx: inout GraphicsContext) {
         var paths = [Path](repeating: Path(), count: 8)
         // a cold start: the sphere brightens and swells with the progress
-        let swell = 1 + 0.12 * progress, glow = 0.75 + 0.25 * progress
+        let swell = 1 + 0.12 * shown, glow = 0.75 + 0.25 * shown
         for d in dots {
             if let land = landAt, t >= land + d.delay {
                 let u = t - land - d.delay, p = landPos(d, t, land)
