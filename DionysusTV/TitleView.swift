@@ -45,7 +45,7 @@ final class TitleModel: ObservableObject {
 }
 
 struct TitleView: View {
-    enum Spot: Hashable { case resume, episodes, card(season: Int, episode: Int) }
+    enum Spot: Hashable { case resume, episodes, sources, source(Int), all, card(season: Int, episode: Int) }
 
     @StateObject private var model: TitleModel
     @EnvironmentObject private var router: TVRouter
@@ -57,6 +57,10 @@ struct TitleView: View {
     @State private var spot: [Int: Int] = [:]
     @State private var turning = false
     @State private var rest: Task<Void, Never>?
+    /// The show's art colour (v1.3), tinting the primary key.
+    @State private var tint = Theme.lamp
+    @State private var panel = false
+    @State private var panelSources: SourcesModel?
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
 
@@ -93,6 +97,10 @@ struct TitleView: View {
         .ignoresSafeArea()
         .toolbar(.hidden, for: .tabBar)
         .task {
+            let c = await ArtColour.of(model.item.backdropPath ?? model.item.posterPath)
+            withAnimation(.smooth(duration: 0.6)) { tint = c }
+        }
+        .task {
             await model.load()
             #if DEBUG
             // -seasons <season> <episode>: land in the wheel at launch, for the simulator
@@ -108,7 +116,8 @@ struct TitleView: View {
         }
         .onChange(of: focus) { _, f in stage.focused = f; moved(f) }
         // Back from the seasons returns to the show; Back from the show leaves it
-        .onExitCommand(perform: inSeasons ? { leaveSeasons() } : nil)
+        .onExitCommand(perform: panel ? { withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : nil)
+        .onChange(of: panel) { _, open in if open { openPanel() } }
         .onChange(of: inSeasons) { _, s in if s { stage.text["header"] = nil } }
     }
 
@@ -123,7 +132,8 @@ struct TitleView: View {
                 }
                 LinearGradient(stops: [.init(color: V1.page.opacity(0.95), location: 0), .init(color: V1.page.opacity(0.4), location: 0.45), .init(color: .clear, location: 0.75)],
                                startPoint: .leading, endPoint: .trailing)
-                LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: V1.page, location: 1)], startPoint: .top, endPoint: .bottom)
+                // v1.3: the art fades out above the words, so the show text sits on black
+                LinearGradient(stops: [.init(color: .clear, location: 0.18), .init(color: V1.page.opacity(0.85), location: 0.4), .init(color: V1.page, location: 0.5)], startPoint: .top, endPoint: .bottom)
             }
             .frame(width: g.size.width, height: g.size.height)
         }
@@ -137,22 +147,10 @@ struct TitleView: View {
             Text(model.item.meta).font(.system(size: 26, weight: .medium)).foregroundStyle(V1.ink2)
             Text(model.item.underlyingMedia.overview).font(.system(size: 26)).foregroundStyle(V1.ink2).lineLimit(3)
                 .frame(maxWidth: 900, alignment: .leading)
-            HStack(spacing: 26) {
-                Button { play(season: resumeSeason, episode: spot[resumeSeason] ?? 0) } label: {
-                    Label(resumeLabel, systemImage: "play.fill")
-                }
-                .buttonStyle(V1ActionStyle(primary: true))
-                .focusEffectDisabled()
-                .focused($focus, equals: .resume)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[Spot.resume] = $0 }
-                if model.item.isShow {
-                    Button { enterSeasons() } label: { Text("Episodes") }
-                        .buttonStyle(V1ActionStyle())
-                        .focusEffectDisabled()
-                        .focused($focus, equals: .episodes)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[Spot.episodes] = $0 }
-                }
-            }
+            V1ActionRow(label: resumeLabel, tint: tint, panel: $panel, sources: panelSources,
+                        play: { play(season: resumeSeason, episode: spot[resumeSeason] ?? 0) },
+                        all: { if let r = panelSources?.request { router.openSources = r } },
+                        focus: $focus, stage: stage)
             .padding(.top, 8)
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["header"] = $0 }
@@ -160,7 +158,7 @@ struct TitleView: View {
         .focusSection()
         .defaultFocus($focus, .resume)
         // the seasons sit a screen below, out of the focus engine's reach: down slides them in, then focuses
-        .onMoveCommand { if $0 == .down, model.item.isShow { enterSeasons() } }
+        .onMoveCommand { if $0 == .down, !panel, model.item.isShow { enterSeasons() } }
     }
 
     /// Until watch state syncs from the server, resume is the first episode of the first season.
@@ -243,6 +241,21 @@ struct TitleView: View {
         }
     }
 
+    /// The Sources panel lists the resume episode's sources, the recommended one first.
+    private func openPanel() {
+        let s = resumeSeason, i = spot[s] ?? 0
+        let ep = model.episodes[s]?[safe: i]?.episodeNumber ?? i + 1
+        let req = model.item.isShow ? SourcesRequest(item: model.item, season: s, episode: ep) : SourcesRequest(item: model.item, season: nil, episode: nil)
+        let m = panelSources?.request == req ? panelSources! : SourcesModel(request: req)
+        panelSources = m
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            focus = m.rows.isEmpty ? .all : .source(0)
+            if m.rows.isEmpty { await m.load() }
+            if focus == .all, !m.rows.isEmpty { focus = .source(0) }
+        }
+    }
+
     private func leaveSeasons() {
         showSeasons = false
         focus = .resume
@@ -320,6 +333,170 @@ struct V1EpisodeCard: View {
             .opacity(focused ? 1 : 0)
             .offset(y: focused ? 10 : 0)
             .animation(V1.fade, value: focused)
+        }
+    }
+}
+
+/// The title's actions, design language v1.3: Resume in clear glass tinted with the art colour, and a Sources key
+/// that grows into its own panel (one glassEffectID, swapped with if/else). Resume sits outside the glass
+/// container so the two never fuse; it steps back while the panel is open. Scaled for ten feet.
+struct V1ActionRow: View {
+    let label: String
+    let tint: Color
+    @Binding var panel: Bool
+    let sources: SourcesModel?
+    let play: () -> Void
+    let all: () -> Void
+    var focus: FocusState<TitleView.Spot?>.Binding
+    let stage: FieldStage
+    @Namespace private var ns
+
+    private let h: CGFloat = 76, r: CGFloat = 21
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            HStack(spacing: 16) {
+                Button(action: play) {
+                    Label(label, systemImage: "play.fill").font(.system(size: 29, weight: .semibold))
+                        .padding(.horizontal, 40).frame(height: h)
+                }
+                .buttonStyle(V1KeyPress())
+                .v1Glass(tint: tint.opacity(0.42), corner: r)
+                .focused(focus, equals: .resume)
+                .disabled(panel)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.resume] = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { resumeWidth = $0 }
+                Color.clear.frame(width: h, height: h)
+            }
+            .opacity(panel ? 0.25 : 1).scaleEffect(panel ? 0.97 : 1, anchor: .leading)
+            .animation(.bouncy(duration: 0.45), value: panel)
+            keyOrPanel
+                .offset(x: keyX)
+        }
+        .foregroundStyle(.white)
+    }
+
+    /// The key sits right of Resume; the open panel keeps its right edge there and grows up and to the left.
+    @State private var resumeWidth: CGFloat = 300
+    private var keyX: CGFloat { panel ? max(-60, resumeWidth + 16 + h - 600) : resumeWidth + 16 }
+
+    @ViewBuilder private var keyOrPanel: some View {
+        V1GlassContainer {
+            if panel {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Sources").font(.system(size: 27, weight: .semibold)).frame(height: h)
+                    if let m = sources {
+                        PanelRows(model: m, focus: focus, all: all)
+                    }
+                }
+                .padding(.horizontal, 24).padding(.bottom, 16)
+                .frame(width: 600, alignment: .leading)
+                .v1Glass(tint: V1.page.opacity(0.35), corner: 34, clear: false, id: "src", in: ns)
+            } else {
+                Button { withAnimation(.bouncy(duration: 0.45)) { panel = true } } label: {
+                    Image(systemName: "list.bullet").font(.system(size: 29, weight: .semibold)).frame(width: h, height: h)
+                }
+                .buttonStyle(V1KeyPress())
+                .v1Glass(tint: nil, corner: r, id: "src", in: ns)
+                .focused(focus, equals: .sources)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.sources] = $0 }
+            }
+        }
+    }
+}
+
+/// The panel's rows: the recommended source first, then the next few, then the full list.
+private struct PanelRows: View {
+    @ObservedObject var model: SourcesModel
+    var focus: FocusState<TitleView.Spot?>.Binding
+    let all: () -> Void
+
+    var body: some View {
+        let rows = Array(model.rows.prefix(5))
+        if model.loading && rows.isEmpty {
+            Text("Finding sources").font(.system(size: 22, weight: .medium)).foregroundStyle(V1.ink2).padding(.vertical, 18)
+        }
+        ForEach(Array(rows.enumerated()), id: \.element.id) { i, t in
+            Button { Task { _ = await model.get(t) } } label: {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(ReleaseName.readable(t.name)).font(.system(size: 22, weight: .semibold)).lineLimit(1)
+                        Text([t.quality, t.size, t.id == model.recommendedID ? "Recommended" : nil].compactMap { $0 }.joined(separator: "  ·  "))
+                            .font(.system(size: 19, weight: .medium)).foregroundStyle(V1.ink2)
+                    }
+                    Spacer(minLength: 0)
+                    switch model.phases[t.id] ?? .idle {
+                    case .working: ProgressView().scaleEffect(0.8)
+                    case .done: Image(systemName: "checkmark").font(.system(size: 22, weight: .semibold))
+                    case .failed: Image(systemName: "exclamationmark.triangle").font(.system(size: 22))
+                    case .idle: EmptyView()
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+            }
+            .buttonStyle(V1RowPress())
+            .focused(focus, equals: .source(i))
+        }
+        Button(action: all) {
+            Text("All sources").font(.system(size: 22, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(V1RowPress())
+        .focused(focus, equals: .all)
+    }
+}
+
+/// Focus for a glass key: a lift, no platter. The glass itself answers through `.interactive()`.
+struct V1KeyPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed ? 1.02 : (focused ? 1.08 : 1))
+                .animation(V1.spatial, value: focused)
+        }
+    }
+}
+
+/// A row in a glass panel: focus shows as a soft white fill, never a glow.
+struct V1RowPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(focused ? 0.14 : 0)))
+                .scaleEffect(focused ? 1.02 : 1)
+                .animation(V1.fade, value: focused)
+        }
+    }
+}
+
+/// Native Liquid Glass on tvOS 26 (v1.3: no imitation glass). Before 26 it falls back to a material.
+struct V1GlassContainer<C: View>: View {
+    @ViewBuilder let content: () -> C
+    var body: some View {
+        if #available(tvOS 26.0, iOS 26.0, *) { GlassEffectContainer(spacing: 16) { content() } } else { content() }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func v1Glass(tint: Color?, corner: CGFloat, clear: Bool = true, id: String? = nil, in ns: Namespace.ID? = nil) -> some View {
+        if #available(tvOS 26.0, iOS 26.0, *) {
+            let base: Glass = clear ? .clear : .regular
+            let g = (tint.map { base.tint($0) } ?? base).interactive()
+            if let id, let ns {
+                self.glassEffect(g, in: .rect(cornerRadius: corner)).glassEffectID(id, in: ns)
+            } else {
+                self.glassEffect(g, in: .rect(cornerRadius: corner))
+            }
+        } else {
+            self.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+                .background((tint ?? .clear), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
     }
 }
