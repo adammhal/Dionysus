@@ -229,6 +229,7 @@ struct HomeHero: View {
     let entry: ContinueEntry?
     @EnvironmentObject private var router: TVRouter
     @State private var tint = Theme.lamp
+    @State private var dot = Theme.lamp
     /// v1.6: no playable release means no Play.
     @State private var playable = true
 
@@ -240,7 +241,7 @@ struct HomeHero: View {
                 .padding(.bottom, 26)
             if let line = entry?.episodeLine {
                 HStack(spacing: 10) {
-                    Circle().fill(Theme.lamp).frame(width: 9, height: 9)
+                    Circle().fill(dot).frame(width: 9, height: 9)
                     Text("\(line)  \(entry?.item.title ?? "")").font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.ink)
                 }
             }
@@ -249,7 +250,7 @@ struct HomeHero: View {
             if let entry, entry.progress > 0 {
                 HStack(spacing: 20) {
                     Capsule().fill(Color.white.opacity(0.12)).frame(width: 300, height: 6)
-                        .overlay(alignment: .leading) { Capsule().fill(Theme.lamp).frame(width: 300 * entry.progress, height: 6) }
+                        .overlay(alignment: .leading) { Capsule().fill(dot).frame(width: 300 * entry.progress, height: 6) }
                     if let m = entry.minutesLeft {
                         Text("\(m) min left").font(.system(size: 20)).foregroundStyle(Theme.ink3)
                     }
@@ -288,7 +289,7 @@ struct HomeHero: View {
         .animation(.spring(duration: 0.55, bounce: 0.2), value: item.key)
         .task(id: item.key) {
             tint = await Accent.of(item)
-            _ = await Accent.ofArt(item)
+            dot = await Accent.ofArt(item)
             if entry?.isEpisode != true, !item.isShow {
                 let r = await ReleaseStatus.of(item)
                 if case .coming = r { playable = false } else { playable = r != .theatres }
@@ -332,6 +333,7 @@ struct ContinueRow: View {
 struct LandscapeCard: View {
     let item: MediaItem
     let subtitle: String?
+    @State private var dot = Theme.lamp
     let progress: Double
 
     var body: some View {
@@ -345,11 +347,12 @@ struct LandscapeCard: View {
             }
             .padding(14)
             if progress > 0 {
-                Capsule().fill(Theme.lamp).frame(width: 400 * progress, height: 4)
+                Capsule().fill(dot).frame(width: 400 * progress, height: 4)
                     .frame(width: 400, height: 225, alignment: .bottomLeading)
             }
         }
         .frame(width: 400, height: 225)
+        .task(id: item.key) { if progress > 0 { dot = await Accent.ofArt(item) } }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }

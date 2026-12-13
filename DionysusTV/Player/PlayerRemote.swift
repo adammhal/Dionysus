@@ -136,17 +136,22 @@ struct OptionLabel: View {
 }
 
 /// The card or chip around a label: chosen or on = Theme.lamp outline and Theme.lamp words; focused = white, lifted.
+/// The title's colour for the player's type and keys (v1.7 item 12); its dots stay on the art's.
+private struct TitleTintKey: EnvironmentKey { static let defaultValue = Theme.lamp }
+extension EnvironmentValues { var titleTint: Color { get { self[TitleTintKey.self] } set { self[TitleTintKey.self] = newValue } } }
+
 struct CardPill: ButtonStyle {
     let on: Bool, dim: Bool
     func makeBody(configuration: Configuration) -> some View { Body(label: configuration.label, on: on, dim: dim) }
     struct Body<L: View>: View {
         let label: L, on: Bool, dim: Bool
         @Environment(\.isFocused) private var focused
+        @Environment(\.titleTint) private var lamp
         var body: some View {
             label
-                .foregroundStyle(focused ? Color.black : on ? Theme.lamp : .white.opacity(dim ? 0.35 : 0.85))
-                .background(RoundedRectangle(cornerRadius: 16).fill(focused ? Color.white.opacity(0.95) : on ? Theme.lamp.opacity(0.12) : .white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(on ? Theme.lamp.opacity(focused ? 0.9 : 0.75) : .clear, lineWidth: focused ? 2.5 : 1.5))
+                .foregroundStyle(focused ? Color.black : on ? lamp : .white.opacity(dim ? 0.35 : 0.85))
+                .background(RoundedRectangle(cornerRadius: 16).fill(focused ? Color.white.opacity(0.95) : on ? lamp.opacity(0.12) : .white.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(on ? lamp.opacity(focused ? 0.9 : 0.75) : .clear, lineWidth: focused ? 2.5 : 1.5))
                 .scaleEffect(focused ? 1.06 : 1)
                 .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 16, y: 8)
                 .animation(.spring(response: 0.3, dampingFraction: 0.8), value: focused)
@@ -161,9 +166,10 @@ struct TabPill: ButtonStyle {
     struct Body<L: View>: View {
         let label: L, active: Bool
         @Environment(\.isFocused) private var focused
+        @Environment(\.titleTint) private var lamp
         var body: some View {
             label.font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(focused ? Color.black : active ? Theme.lamp : .white.opacity(0.5))
+                .foregroundStyle(focused ? Color.black : active ? lamp : .white.opacity(0.5))
                 .padding(.horizontal, 20).frame(height: 52)
                 .background(Capsule().fill(focused ? Color.white.opacity(0.95) : .clear))
                 .scaleEffect(focused ? 1.06 : 1)
@@ -179,13 +185,14 @@ struct ChipPill: ButtonStyle {
     struct Body<L: View>: View {
         let label: L, on: Bool, dim: Bool
         @Environment(\.isFocused) private var focused
+        @Environment(\.titleTint) private var lamp
         var body: some View {
             label
             .font(.system(size: 24, weight: on ? .semibold : .medium))
-            .foregroundStyle(focused ? Color.black : on ? Theme.lamp : .white.opacity(dim ? 0.35 : 0.75))
+            .foregroundStyle(focused ? Color.black : on ? lamp : .white.opacity(dim ? 0.35 : 0.75))
             .padding(.horizontal, 22).frame(height: 54)
-            .background(Capsule().fill(focused ? Color.white.opacity(0.95) : on ? Theme.lamp.opacity(0.12) : .clear))
-            .overlay(Capsule().strokeBorder(on ? Theme.lamp.opacity(focused ? 0.9 : 0.75) : .clear, lineWidth: focused ? 2.5 : 1.5))
+            .background(Capsule().fill(focused ? Color.white.opacity(0.95) : on ? lamp.opacity(0.12) : .clear))
+            .overlay(Capsule().strokeBorder(on ? lamp.opacity(focused ? 0.9 : 0.75) : .clear, lineWidth: focused ? 2.5 : 1.5))
             .scaleEffect(focused ? 1.06 : 1)
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: focused)
         }

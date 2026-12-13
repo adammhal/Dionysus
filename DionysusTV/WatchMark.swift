@@ -33,7 +33,7 @@ struct WatchMark: View {
         .frame(width: width, alignment: .bottomTrailing)
         .allowsHitTesting(false)
         .task(id: item.key) {
-            accent = await Accent.of(item)
+            accent = await Accent.ofArt(item)
             if item.isShow {
                 total = await MediaDetailsService.shared.extras(for: item).seasons.filter { $0.number > 0 }.map(\.episodeCount).reduce(0, +)
             }

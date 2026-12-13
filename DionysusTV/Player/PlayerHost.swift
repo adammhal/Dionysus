@@ -402,6 +402,8 @@ struct PlayerHost: View {
     @State private var syncing = false
     @State private var picOn = false
     @State private var leaving = false
+    /// Type and keys: the title's (logo) colour, resolved on the page before Play. Dots stay on session.dots.accent (art).
+    private var titleTint: Color { Accent.cached(session.request.item) ?? session.dots.accent }
 
     @State private var backdrop = 0.0
 
@@ -458,6 +460,7 @@ struct PlayerHost: View {
         .onExitCommand { leave() }
         // Play/Pause works wherever focus is, with the bar hidden too; pausing brings everything up
         .onPlayPauseCommand { playPause() }
+        .environment(\.titleTint, titleTint)
     }
 
     private var stage: some View {
@@ -765,7 +768,7 @@ struct PlayerHost: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 14) {
                     Text(ep?.name ?? r.item.title).font(.system(size: 34, weight: .bold)).foregroundStyle(.white)
-                    if r.item.isShow { Text("Season \(r.season ?? 1) · Episode \(r.episode ?? 1)").font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.lamp) }
+                    if r.item.isShow { Text("Season \(r.season ?? 1) · Episode \(r.episode ?? 1)").font(.system(size: 22, weight: .semibold)).foregroundStyle(titleTint) }
                 }
                 Text(ep?.overview ?? r.item.underlyingMedia.overview).font(.system(size: 23)).foregroundStyle(.white.opacity(0.78)).lineLimit(3).frame(width: 1200, alignment: .leading)
                 FactRow(facts: Array(session.facts.prefix(6)))
@@ -782,7 +785,7 @@ struct PlayerHost: View {
                         ScrubThumb(store: session.thumbs, seconds: PlaySession.stillTime(c)).frame(width: 250, height: 141).clipShape(RoundedRectangle(cornerRadius: 12))
                         let generic = c.name.isEmpty || c.name.range(of: #"^(Chapter|Kapitel|Chapitre)?\s*\d+$"#, options: [.regularExpression, .caseInsensitive]) != nil
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(clock(c.startSeconds)).foregroundStyle(Theme.lamp).monospacedDigit()
+                            Text(clock(c.startSeconds)).foregroundStyle(titleTint).monospacedDigit()
                             Text(generic ? "\(i + 1)" : c.name).foregroundStyle(.white.opacity(generic ? 0.5 : 0.85)).lineLimit(1)
                         }.font(.system(size: 21, weight: .semibold))
                     }
@@ -941,7 +944,7 @@ struct PlayerHost: View {
                                 Task { await session.switchTo(c) }
                             } label: {
                                 HStack(spacing: 10) {
-                                    if c.magnet == session.recommended { Circle().fill(Theme.lamp).frame(width: 9, height: 9) }
+                                    if c.magnet == session.recommended { Circle().fill(session.dots.accent).frame(width: 9, height: 9) }
                                     OptionLabel(name: PlaySession.label(c), value: c.size ?? "")
                                 }
                                 .padding(.leading, c.magnet == session.recommended ? 14 : 0)
