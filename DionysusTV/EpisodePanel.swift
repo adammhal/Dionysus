@@ -92,6 +92,9 @@ struct EpisodePanel: View {
     @State private var to: [String: CGRect] = [:]
     @State private var rim = RimDots()
     @State private var person = 0
+    @State private var ovH: CGFloat = 54
+    /// When the panel opened: late arrivals (the chips, the cast) still pop in, on the same clock.
+    @State private var start = Date()
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -149,7 +152,7 @@ struct EpisodePanel: View {
         // the overview is the row's own text block, scaled 1.25, so its line breaks never change
         if let o = to["overview"], let text = episode.overview, !text.isEmpty {
             Text(text).font(.system(size: 20)).foregroundStyle(V1.ink2)
-                .lineLimit(closing ? 2 : nil)
+                .lineLimit(closing ? 2 : 7)
                 .frame(width: V1.card.width, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
                 .scaleEffect(lifted ? 1.25 : 1, anchor: .topLeading)
@@ -173,18 +176,23 @@ struct EpisodePanel: View {
                     Text("SEASON \(episode.seasonNumber)  ·  EPISODE \(episode.episodeNumber)")
                         .font(.system(size: 22, weight: .bold)).tracking(1.3).foregroundStyle(Theme.lamp)
                         .padding(.top, 6)
-                        .pops(shown, at: 0.42)
+                        .pops(shown, start, at: 0.42)
                     nameText.hidden()
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { to["name"] = $0 }
                         .padding(.top, 10).padding(.bottom, 18)
                     if let text = episode.overview, !text.isEmpty {
-                        Text(text).font(.system(size: 25)).frame(width: 650, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true).hidden()
+                        // room for the lifted block exactly: the row's own 20 pt text at 520, measured, then x1.25
+                        Color.clear.frame(width: 650, height: ovH * 1.25)
+                            .overlay(alignment: .topLeading) {
+                                Text(text).font(.system(size: 20)).lineLimit(7).frame(width: V1.card.width, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true).hidden()
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { ovH = $0 }
+                            }
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { to["overview"] = $0 }
                     }
-                    Text(meta).font(.system(size: 22)).foregroundStyle(V1.ink2).padding(.top, 22).pops(shown, at: 0.5)
-                    ready.padding(.top, 22).pops(shown, at: 0.58)
-                    actions.padding(.top, 34).pops(shown, at: 0.66)
+                    meta.padding(.top, 26).pops(shown, start, at: 0.5)
+                    ready.padding(.top, 22)
+                    actions.padding(.top, 34).pops(shown, start, at: 0.66)
                 }
                 .frame(width: 800, alignment: .leading)
             }
@@ -192,7 +200,7 @@ struct EpisodePanel: View {
             if let people = extras?.people, !people.isEmpty {
                 Text("Cast and Crew").font(.system(size: 26, weight: .bold)).foregroundStyle(V1.ink)
                     .padding(.top, 54).padding(.bottom, 22)
-                    .pops(shown, at: 0.82)
+                    .pops(shown, start, at: 0.82)
                 cast(people)
             }
         }
@@ -200,13 +208,15 @@ struct EpisodePanel: View {
         .frame(width: 1920, height: 1080, alignment: .topLeading)
     }
 
-    private var meta: String {
-        var bits: [String] = []
-        if let a = extras?.air, a.count >= 4 { bits.append(String(a.prefix(4))) }
-        if let r = extras?.runtime ?? episode.runtime { bits.append("\(r) min") }
-        if let v = extras?.vote, v > 0 { bits.append("★ \(String(format: "%.1f", v))") }
-        if let d = extras?.director { bits.append("Directed by \(d)") }
-        return bits.joined(separator: "   ·   ")
+    /// The facts, each on its own with room round it: no separator dots.
+    private var meta: some View {
+        HStack(spacing: 40) {
+            if let a = extras?.air, a.count >= 4 { Text(String(a.prefix(4))) }
+            if let r = extras?.runtime ?? episode.runtime { Text("\(r) min") }
+            if let v = extras?.vote, v > 0 { Label(String(format: "%.1f", v), systemImage: "star.fill").labelStyle(StarLabel()) }
+            if let d = extras?.director { Text("Directed by \(d)").foregroundStyle(V1.ink3).lineLimit(1) }
+        }
+        .font(.system(size: 22, weight: .medium)).foregroundStyle(V1.ink2)
     }
 
     /// Ready-to-play quality chips: the qualities that are cached on Real-Debrid, best first.
@@ -224,8 +234,10 @@ struct EpisodePanel: View {
                         .background { if i == 0 { RoundedRectangle(cornerRadius: 7).fill(V1.ink) } else { RoundedRectangle(cornerRadius: 7).stroke(V1.ink.opacity(0.4), lineWidth: 1.5) } }
                 }
             }
+            // its own pop: the sources usually land after the rest, and it still bounces in
+            .pops(shown, start, at: 0.58)
         } else if sources.loading {
-            Text("Checking sources").font(.system(size: 20)).foregroundStyle(V1.ink3)
+            Text("Checking sources").font(.system(size: 20)).foregroundStyle(V1.ink3).pops(shown, start, at: 0.58)
         }
     }
 
@@ -255,7 +267,7 @@ struct EpisodePanel: View {
             ForEach(Array(people.enumerated()), id: \.element.id) { i, p in
                 Button {} label: { Face(person: p, focused: focus.wrappedValue == .person(i)) }
                     // the cast waits for the episode itself, then bounces in left to right
-                    .pops(shown, at: 0.9 + 0.055 * Double(min(i, 10)), from: -26)
+                    .pops(shown, start, at: 0.9 + 0.055 * Double(min(i, 10)), from: -26)
                     .buttonStyle(V1CardPress())
                     .focusEffectDisabled()
                     .focused(focus, equals: .person(i))
@@ -303,13 +315,11 @@ private struct Face: View {
 
 private extension View {
     /// The rest arrives 0.22 s after the start, so it is all there when the movement stops; it leaves first.
-    /// Pops in with a bounce at `at` seconds after the open: from a little smaller and offset, on a bouncy spring.
-    /// It leaves at once, before the movement back.
-    func pops(_ shown: Bool, at: Double, from dx: CGFloat = 0) -> some View {
-        opacity(shown ? 1 : 0)
-            .scaleEffect(shown ? 1 : 0.86, anchor: .leading)
-            .offset(x: shown ? 0 : dx, y: shown ? 0 : 14)
-            .animation(shown ? .spring(response: 0.42, dampingFraction: 0.62).delay(at) : .easeOut(duration: 0.14), value: shown)
+    /// Pops in with a bounce at `at` seconds after the open, from a little smaller and offset, with a fade. A view
+    /// that arrives late (the sources, the cast) waits out what is left of its delay, or pops at once if it has
+    /// passed. It leaves at once, before the movement back.
+    func pops(_ shown: Bool, _ start: Date, at: Double, from dx: CGFloat = 0) -> some View {
+        modifier(PopIn(shown: shown, start: start, at: at, dx: dx))
     }
 
     func fades(_ shown: Bool) -> some View {
@@ -412,4 +422,37 @@ func rrPoint(_ u: CGFloat, _ R: CGRect, _ r0: CGFloat) -> CGPoint {
     if d < arc { return corner(R.minX + r, R.maxY - r, .pi / 2) }; d -= arc
     if d < hh { return CGPoint(x: R.minX, y: R.maxY - r - d) }; d -= hh
     return corner(R.minX + r, R.minY + r, .pi)
+}
+
+private struct PopIn: ViewModifier {
+    let shown: Bool
+    let start: Date
+    let at: Double
+    let dx: CGFloat
+    @State private var on = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(on ? 1 : 0)
+            .scaleEffect(on ? 1 : 0.86, anchor: .leading)
+            .offset(x: on ? 0 : dx, y: on ? 0 : 14)
+            .onAppear { go() }
+            .onChange(of: shown) { go() }
+    }
+
+    private func go() {
+        if shown {
+            let wait = max(0, at - Date().timeIntervalSince(start))
+            // one runloop later, so a view that has just appeared draws its hidden frame first
+            DispatchQueue.main.async { withAnimation(.spring(response: 0.42, dampingFraction: 0.62).delay(wait)) { on = true } }
+        } else {
+            withAnimation(.easeOut(duration: 0.14)) { on = false }
+        }
+    }
+}
+
+private struct StarLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) { configuration.icon.font(.system(size: 18)).foregroundStyle(Theme.lamp); configuration.title }
+    }
 }

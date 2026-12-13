@@ -243,7 +243,9 @@ struct TitleView: View {
                 }
                 ForEach(Array(eps.enumerated()), id: \.element.id) { i, ep in
                     // every card is built, so the row only ever slides; the art loads for the ones near focus
-                    V1EpisodeCard(episode: ep, fallback: model.item.backdropPath, focused: focus == .card(season: n, episode: i),
+                    V1EpisodeCard(episode: ep, fallback: model.item.backdropPath,
+                                  // the held card keeps its focused size under the panel, so the still lands on it exactly
+                                  focused: focus == .card(season: n, episode: i) || (lift?.season == n && lift?.index == i),
                                   near: i >= at - 2 && i <= at + 5,
                                   hidden: lift?.season == n && lift?.index == i,
                                   onHold: { openEpisode(season: n, index: i) }) {
