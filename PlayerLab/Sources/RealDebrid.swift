@@ -36,16 +36,58 @@ enum RD {
         try JSONDecoder().decode([Torrent].self, from: try await request("/torrents?limit=100")).filter { $0.status == "downloaded" }
     }
 
-    /// The stream for the biggest video in a torrent (the film, or the first episode of a pack).
-    static func stream(for t: Torrent) async throws -> Unrestricted {
+    private static let videoExt = [".mkv", ".mp4", ".m4v", ".mov", ".avi", ".ts", ".webm"]
+
+    /// The stream for one video in a torrent: the one whose name has `match` ("S02E04"), else the biggest.
+    static func stream(for t: Torrent, match: String? = nil) async throws -> Unrestricted {
         let info = try JSONDecoder().decode(Info.self, from: try await request("/torrents/info/\(t.id)"))
         let selected = info.files.filter { $0.selected == 1 }.sorted { $0.id < $1.id }
-        let video = selected.enumerated().filter { _, f in [".mkv", ".mp4", ".m4v", ".mov", ".avi", ".ts", ".webm"].contains { f.path.lowercased().hasSuffix($0) } }
-        guard let pick = video.max(by: { $0.element.bytes < $1.element.bytes }), pick.offset < info.links.count else {
+        let video = selected.enumerated().filter { _, f in videoExt.contains { f.path.lowercased().hasSuffix($0) } }
+        let wanted = match.flatMap { m in video.first { $0.element.path.uppercased().replacingOccurrences(of: ".", with: " ").contains(m) } }
+        guard let pick = wanted ?? video.max(by: { $0.element.bytes < $1.element.bytes }), pick.offset < info.links.count else {
             throw NSError(domain: "RealDebrid", code: 0, userInfo: [NSLocalizedDescriptionKey: "No video file in this torrent."])
         }
         let data = try await request("/unrestrict/link", form: ["link": info.links[pick.offset]])
         return try JSONDecoder().decode(Unrestricted.self, from: data)
+    }
+
+    // MARK: adding a source
+
+    static func addMagnet(_ magnet: String) async throws -> String {
+        struct Added: Decodable { let id: String }
+        return try JSONDecoder().decode(Added.self, from: try await request("/torrents/addMagnet", form: ["magnet": magnet])).id
+    }
+
+    /// Selects only the video files (no samples, no extras under 50 MB).
+    static func selectVideo(id: String) async throws {
+        var info: Info?
+        for _ in 0..<20 {   // the file list appears once the magnet is read
+            info = try JSONDecoder().decode(Info.self, from: try await request("/torrents/info/\(id)"))
+            if let i = info, !i.files.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let ids = (info?.files ?? []).filter { f in videoExt.contains { f.path.lowercased().hasSuffix($0) } && f.bytes > 50_000_000 }.map { String($0.id) }
+        _ = try await request("/torrents/selectFiles/\(id)", form: ["files": ids.isEmpty ? "all" : ids.joined(separator: ",")])
+    }
+
+    /// The torrent once it is downloaded, or nil if it is not ready within the time (not cached).
+    static func waitDownloaded(id: String, within seconds: Double) async throws -> Torrent? {
+        struct Status: Decodable { let id: String; let filename: String; let bytes: Int; let status: String; let links: [String] }
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            let s = try JSONDecoder().decode(Status.self, from: try await request("/torrents/info/\(id)"))
+            if s.status == "downloaded" { return Torrent(id: s.id, filename: s.filename, bytes: s.bytes, status: s.status, links: s.links) }
+            if ["error", "dead", "virus", "magnet_error"].contains(s.status) { return nil }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        return nil
+    }
+
+    static func delete(id: String) async throws {
+        var r = URLRequest(url: URL(string: base + "/torrents/delete/\(id)")!)
+        r.httpMethod = "DELETE"
+        r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        _ = try await URLSession.shared.data(for: r)
     }
 }
 

@@ -13,14 +13,17 @@
 		5124D7089DECB94C0D7DECA8 /* LabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1413523B12A190FE69EFA04C /* LabApp.swift */; };
 		7E4CCBDA072AD6F5708B88A6 /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB8824376651337CB7C34E4 /* PlayerScreen.swift */; };
 		84BCE9F6BA247216B8DDC83B /* RealDebrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */; };
+		C038883D564AAB79E290E85D /* InstantPlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18B73959F9F52F9BF5A687C9 /* InstantPlay.swift */; };
 		C1CB8004A8D5CF1657F85782 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 8CDBC9B0DFCB374678D19234 /* AetherEngine */; };
 		D288E75B50CA6AEE931E9C0A /* RealDebrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */; };
 		D5E3E87FEA82F1446A25F535 /* LabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1413523B12A190FE69EFA04C /* LabApp.swift */; };
 		E6ACFB00ADC3DB2A6126611C /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 076F7938DA368F6D0131AB10 /* AetherEngine */; };
+		E7866800A5338FA9BA08E0C3 /* InstantPlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18B73959F9F52F9BF5A687C9 /* InstantPlay.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		1413523B12A190FE69EFA04C /* LabApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabApp.swift; sourceTree = "<group>"; };
+		18B73959F9F52F9BF5A687C9 /* InstantPlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstantPlay.swift; sourceTree = "<group>"; };
 		3AB8824376651337CB7C34E4 /* PlayerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerScreen.swift; sourceTree = "<group>"; };
 		3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealDebrid.swift; sourceTree = "<group>"; };
 		629A15E85DA52D090E500AC7 /* Secrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Secrets.swift; sourceTree = "<group>"; };
@@ -78,6 +81,7 @@
 		C482BA28033E34340592DA5B /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				18B73959F9F52F9BF5A687C9 /* InstantPlay.swift */,
 				1413523B12A190FE69EFA04C /* LabApp.swift */,
 				3AB8824376651337CB7C34E4 /* PlayerScreen.swift */,
 				3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */,
@@ -173,6 +177,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E7866800A5338FA9BA08E0C3 /* InstantPlay.swift in Sources */,
 				5124D7089DECB94C0D7DECA8 /* LabApp.swift in Sources */,
 				7E4CCBDA072AD6F5708B88A6 /* PlayerScreen.swift in Sources */,
 				D288E75B50CA6AEE931E9C0A /* RealDebrid.swift in Sources */,
@@ -184,6 +189,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C038883D564AAB79E290E85D /* InstantPlay.swift in Sources */,
 				D5E3E87FEA82F1446A25F535 /* LabApp.swift in Sources */,
 				10E8F6C88E73C0AAD3A6E7E8 /* PlayerScreen.swift in Sources */,
 				84BCE9F6BA247216B8DDC83B /* RealDebrid.swift in Sources */,

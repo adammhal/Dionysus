@@ -6,6 +6,9 @@ import AetherEngine
 struct PlayerScreen: View {
     let engine: AetherEngine
     @State var torrent: RD.Torrent
+    /// Set when the file came from test 2: the steps before the player, and the episode to play in a pack.
+    var instant: InstantPlay.Result? = nil
+    @State private var playSteps: [(String, Double)] = []
     /// Other copies of the same title in the library (1080p and 4K), to switch to without leaving.
     @State var others: [RD.Torrent] = []
     @Environment(\.dismiss) private var dismiss
@@ -120,7 +123,9 @@ struct PlayerScreen: View {
     private func start() async {
         started = Date()
         do {
-            let s = try await RD.stream(for: torrent)
+            let t0 = Date()
+            let s = try await RD.stream(for: torrent, match: instant?.match)
+            playSteps = (instant?.steps ?? []) + [("Stream link (unrestrict)", Date().timeIntervalSince(t0))]
             stream = s
             guard let url = URL(string: s.download) else { return }
             try await engine.load(url: url)
@@ -161,6 +166,12 @@ struct PlayerScreen: View {
                 row("Video", "source \(source)  →  output \(output)")
                 row("Audio", "\(decoder ?? "-")  ·  " + (audio.first { $0.id == activeAudio }.map(describe) ?? "-"))
                 row("Subtitle", (subs.first { $0.id == activeSub }.map(describe) ?? "off") + "  ·  original language \(originalLanguage ?? "?")")
+                if !playSteps.isEmpty {
+                    let total = playSteps.reduce(0) { $0 + $1.1 } + (firstFrame ?? 0)
+                    row("Instant", String(format: "%.1f s from the words to the picture", total) + (instant.map { "  ·  source \($0.tried) of the list" } ?? ""))
+                    ForEach(Array(playSteps.enumerated()), id: \.offset) { _, st in row("", String(format: "%5.2f s  ", st.1) + st.0) }
+                    row("", String(format: "%5.2f s  ", firstFrame ?? 0) + "Load and first frame")
+                }
                 if let problem { Text(problem).foregroundStyle(.red).lineLimit(4) }
             }
             .font(.system(size: 22, design: .monospaced))
