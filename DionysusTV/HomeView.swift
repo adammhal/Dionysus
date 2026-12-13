@@ -228,6 +228,9 @@ struct HomeHero: View {
     let item: MediaItem
     let entry: ContinueEntry?
     @EnvironmentObject private var router: TVRouter
+    @State private var tint = Theme.lamp
+    /// v1.6: no playable release means no Play.
+    @State private var playable = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -257,17 +260,22 @@ struct HomeHero: View {
                 Button {
                     if let entry, entry.isEpisode {
                         router.play = PlayRequest(item: entry.item, season: entry.season, episode: entry.episode)
+                    } else if item.isShow {
+                        router.openDetail = item
                     } else {
-                        router.openSources = SourcesRequest(item: item, season: nil, episode: nil)
+                        router.play = PlayRequest(item: item, season: nil, episode: nil)
                     }
                 } label: {
-                    Text(entry?.isEpisode == true ? "Play" : "Sources").lineLimit(1).fixedSize()
+                    Label(entry?.isEpisode == true || !item.isShow ? "Play" : "Episodes", systemImage: "play.fill")
+                        .font(.system(size: 29, weight: .semibold)).keyInk().lineLimit(1).fixedSize()
+                        .frame(width: 210, height: 76)
                 }
-                .buttonStyle(ActionStyle(primary: true))
-                .frame(width: 200, height: 66)
-                Button { router.openDetail = item } label: { Text("Details") }
-                    .buttonStyle(ActionStyle())
-                    .frame(width: 200, height: 66)
+                .v1Key(primary: true, tint: tint, corner: 21)
+                .disabled(!playable).opacity(playable ? 1 : 0.38)
+                Button { router.openDetail = item } label: {
+                    Text("Details").font(.system(size: 29, weight: .semibold)).keyInk().frame(width: 170, height: 76)
+                }
+                .v1Key(primary: false, tint: tint, corner: 21)
             }
             .padding(.top, 30)
         }
@@ -278,6 +286,13 @@ struct HomeHero: View {
         .id(item.key)
         .transition(.opacity)
         .animation(.spring(duration: 0.55, bounce: 0.2), value: item.key)
+        .task(id: item.key) {
+            tint = await ArtColour.of(item.backdropPath ?? item.posterPath)
+            if entry?.isEpisode != true, !item.isShow {
+                let r = await ReleaseStatus.of(item)
+                if case .coming = r { playable = false } else { playable = r != .theatres }
+            } else { playable = true }
+        }
     }
 }
 

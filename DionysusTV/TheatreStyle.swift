@@ -129,18 +129,18 @@ struct LitCardStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: focused ? radius + 12 : radius, style: .continuous))
                 .brightness(focused ? 0 : -0.14)
                 .shadow(color: .black.opacity(focused ? 0.5 : 0.2), radius: focused ? 30 : 8, y: focused ? 24 : 4)
                 .scaleEffect(configuration.isPressed ? 1 + (lift - 1) / 3 : (focused ? lift : 1))
                 .animation(TV.spring, value: focused)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                .animation(.smooth(duration: 0.12), value: configuration.isPressed)
                 .onChange(of: focused) { _, f in onFocus(f) }
         }
     }
 }
 
-/// Capsule actions. The one primary action is wine; the rest are quiet glass that turns ink when focused.
+/// Actions on the older screens, brought to v1.3: rounded glass, white with a dark label when focused. No wine.
 struct ActionStyle: ButtonStyle {
     var primary = false
     func makeBody(configuration: Configuration) -> some View { ActionBody(configuration: configuration, primary: primary) }
@@ -152,12 +152,13 @@ struct ActionStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.system(size: 29, weight: .semibold))
-                .foregroundStyle(primary ? Theme.ink : (focused ? Color.black : Theme.ink))
+                .foregroundStyle(focused ? Color.black : Theme.ink)
                 .padding(.horizontal, 46).frame(height: 76)
                 .background {
-                    Capsule().fill(primary ? AnyShapeStyle(Theme.wine) : AnyShapeStyle(focused ? Theme.ink : Color.white.opacity(0.12)))
+                    let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    if focused { shape.fill(Color.white.opacity(0.95)) }
+                    else { shape.fill(.ultraThinMaterial).overlay(shape.fill(Color.white.opacity(primary ? 0.14 : 0.06))) }
                 }
-                .brightness(primary && !focused ? -0.08 : 0)
                 .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 18, y: 12)
                 .scaleEffect(configuration.isPressed ? 0.98 : (focused ? 1.06 : 1))
                 .animation(TV.spring, value: focused)
