@@ -267,6 +267,7 @@ struct TitleView: View {
             if f == .resume || f == .episodes { showSeasons = false }
             settle(); return
         }
+        if s == season, case let was = spot[s] ?? 0, was != e { stage.sweep(dx: CGFloat(e - was) * (V1.card.width + V1.gap)) }
         spot[s] = e
         // left or right inside a season: that season is the one, so the wheel zooms back in at once
         if s == season, turning { turning = false }

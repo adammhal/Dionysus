@@ -98,7 +98,24 @@ final class FieldStage {
     var focused: AnyHashable?
     var text: [String: CGRect] = [:]
     var settled = false
-    var focusRect: CGRect? { focused.flatMap { frames[$0] } }
+    /// A row slide: layout reports the focused card already at the margin, so the field replays the move itself,
+    /// carrying the obstacle from where the card was to where it lands, and the card sweeps through the dots.
+    private var sweep: (dx: CGFloat, start: Date)?
+    func sweep(dx: CGFloat) {
+        let left = sweepLeft(Date())
+        sweep = (dx + left, Date())
+    }
+    private func sweepLeft(_ now: Date) -> CGFloat {
+        guard let s = sweep else { return 0 }
+        let p = min(1, now.timeIntervalSince(s.start) / 0.65)
+        if p >= 1 { sweep = nil; return 0 }
+        let e = 1 - pow(1 - p, 3)   // ease out, close to the row's spring
+        return s.dx * CGFloat(1 - e)
+    }
+    func focusRect(at now: Date) -> CGRect? {
+        guard let r = focused.flatMap({ frames[$0] }) else { return nil }
+        return r.offsetBy(dx: sweepLeft(now), dy: 0)
+    }
 }
 
 /// The field drawn behind a screen, reading the focused rect and the text rects (in the "stage" space) live.
@@ -111,7 +128,7 @@ struct DotFieldView: View {
             Canvas(rendersAsynchronously: true) { ctx, _ in
                 field.clear = Array(stage.text.values)
                 field.settled = stage.settled
-                field.step(to: tl.date, focus: stage.focusRect)
+                field.step(to: tl.date, focus: stage.focusRect(at: tl.date))
                 field.draw(in: &ctx)
             }
         }
