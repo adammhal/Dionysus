@@ -257,7 +257,12 @@ struct EpisodePanel: View {
         .frame(width: 1680, alignment: .leading)
         .clipped()
         .focusSection()
-        .onChange(of: focus.wrappedValue) { _, f in if case .person(let i)? = f { person = i } }
+        .onChange(of: focus.wrappedValue) { was, f in
+            guard case .person(let i)? = f else { return }
+            // coming down from the actions, the row starts at its beginning, not under the key
+            if (was == .dPlay || was == .dSources), i != 0 { focus.wrappedValue = .person(0); person = 0; return }
+            person = i
+        }
     }
 }
 
