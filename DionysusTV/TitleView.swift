@@ -143,6 +143,7 @@ struct TitleView: View {
         .task {
             // v1.7: the title's accent is its logo's colour, resolved before it is drawn (no colour change on screen)
             tint = await Accent.of(model.item)
+            _ = await Accent.ofArt(model.item)
         }
         .task {
             hasTrailer = await TrailerService.key(for: model.item) != nil

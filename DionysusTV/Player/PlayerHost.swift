@@ -61,6 +61,8 @@ final class PlaySession: ObservableObject {
 
     func start() async {
         if bag.isEmpty { observe() }
+        // the player's accent is the art's (resolved on the page already; here only if it was not)
+        if Accent.cachedArt(request.item) == nil { dots.accent = await Accent.ofArt(request.item) }
         sync.onCommand = { [weak self] c in self?.command(c) }
         sync.connect()
         loadEpisodeInfo()
@@ -412,7 +414,7 @@ struct PlayerHost: View {
         let held = PiPKeeper.shared.take(request)
         let s = held ?? PlaySession(request, origin: origin)
         // the accent the page and the card already showed (resolved before the player opened)
-        if let a = Accent.cached(request.item) { s.dots.accent = a }
+        if let a = Accent.cachedArt(request.item) { s.dots.accent = a }
         _session = StateObject(wrappedValue: s)
         self.close = close
     }

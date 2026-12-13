@@ -288,6 +288,7 @@ struct HomeHero: View {
         .animation(.spring(duration: 0.55, bounce: 0.2), value: item.key)
         .task(id: item.key) {
             tint = await Accent.of(item)
+            _ = await Accent.ofArt(item)
             if entry?.isEpisode != true, !item.isShow {
                 let r = await ReleaseStatus.of(item)
                 if case .coming = r { playable = false } else { playable = r != .theatres }

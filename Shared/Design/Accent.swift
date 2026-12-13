@@ -76,6 +76,18 @@ enum Accent {
     }
     static func cached(_ item: MediaItem) -> Color? { cache[item.key] }
 
+    /// The player's accent (v1.7 item 11, corrected 2026-12-13): the art's main saturated hue, the same art its
+    /// background dots come from; never the logo. No saturated hue: gold.
+    private static var artCache: [String: Color] = [:]
+    static func ofArt(_ item: MediaItem) async -> Color {
+        if let c = artCache[item.key] { return c }
+        let raw = await hue(tmdbURL(item.backdropPath ?? item.posterPath, "w300"), logo: false)
+        let c = raw.map { OK.color(OK.accent($0.0, $0.1, $0.2)) } ?? Theme.lamp
+        artCache[item.key] = c
+        return c
+    }
+    static func cachedArt(_ item: MediaItem) -> Color? { artCache[item.key] }
+
     private static func hue(_ url: URL?, logo: Bool) async -> (Double, Double, Double)? {
         guard let url, let (data, _) = try? await URLSession.shared.data(from: url), let cg = UIImage(data: data)?.cgImage else { return nil }
         let W = logo ? 96 : 40, H = logo ? 48 : 40, bpr = W * 4
