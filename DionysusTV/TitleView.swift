@@ -138,7 +138,7 @@ struct TitleView: View {
             #endif
         }
         .onChange(of: focus) { _, f in
-            if lift != nil { stage.focused = "panel"; return }
+            if lift != nil { stage.focused = nil; return }
             stage.focused = f; moved(f)
         }
         // Back from the seasons returns to the show; Back from the show leaves it
@@ -298,13 +298,15 @@ struct TitleView: View {
         lifted = false; shown = false; closing = false
         lift = Lift(season: s, index: i, episode: ep, from: from)
         // the field parts round the panel
-        stage.frames["panel"] = Panel.rect; stage.focused = "panel"; stage.settled = false
+        stage.focused = nil; stage.settled = false
         Task {
             try? await Task.sleep(for: .milliseconds(30))
             withAnimation(Panel.open) { lifted = true }
             shown = true
-            try? await Task.sleep(for: .milliseconds(160))
-            focus = .dPlay
+            for wait in [250, 450] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if focus != .dPlay && focus != .dSources { focus = .dPlay }
+            }
         }
         Task { liftExtras = await EpisodeExtrasService.shared.extras(show: model.item.id, season: s, episode: ep.episodeNumber) }
         Task { await m.load() }
@@ -606,7 +608,7 @@ struct V1CardPress: ButtonStyle {
                     guard down, let onHold, let hold else { return }
                     hold.held = false
                     timer = Task {
-                        try? await Task.sleep(for: .milliseconds(500))
+                        try? await Task.sleep(for: .milliseconds(350))
                         guard !Task.isCancelled else { return }
                         hold.held = true
                         onHold()

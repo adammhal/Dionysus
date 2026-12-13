@@ -100,6 +100,7 @@ struct EpisodePanel: View {
             lifts
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
+        .defaultFocus(focus, .dPlay)
         .onAppear { rim.open(card: from.still) }
         .onChange(of: closing) { _, c in if c { rim.close(card: from.still) } }
     }
@@ -176,6 +177,7 @@ struct EpisodePanel: View {
                 }
                 .frame(width: 800, alignment: .leading)
             }
+            .focusSection()
             if let people = extras?.people, !people.isEmpty {
                 Text("Cast and Crew").font(.system(size: 26, weight: .bold)).foregroundStyle(V1.ink)
                     .padding(.top, 54).padding(.bottom, 22)
@@ -294,7 +296,7 @@ private extension View {
 
 // MARK: the rim
 
-/// Gold dots every 13 px along the panel's rounded outline, radius 2.4 (the field's size). They fly from the
+/// Gold dots every 20 px (13 in the board; fewer on the TV) along the panel's rounded outline, radius 2.4 (the field's size). They fly from the
 /// matching point on the card's outline (k90/z0.66, staggered up to 0.3 s, nearest first) and ripple slowly.
 /// On close they spring back to the card (k115/z0.85) and fade as they arrive.
 final class RimDots {
@@ -307,7 +309,7 @@ final class RimDots {
     func open(card: CGRect) {
         let P = Panel.rect
         let per = 2 * (P.width + P.height - 4 * Panel.radius) + 2 * .pi * Panel.radius
-        let n = Int(per / 13)
+        let n = Int(per / 20)
         let c = CGPoint(x: card.midX, y: card.midY)
         dots = (0..<n).map { i in
             let u = CGFloat(i) / CGFloat(n)
