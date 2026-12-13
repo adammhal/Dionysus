@@ -114,6 +114,7 @@ struct TitleView: View {
                                  play: { play(season: l.season, episode: l.index) },
                                  allSources: { router.openSources = m.request },
                                  focus: $focus)
+                        .transition(.identity)
                 }
             }
             .coordinateSpace(name: "stage")
@@ -333,7 +334,9 @@ struct TitleView: View {
             if focus != home { focus = home }
             withAnimation(Panel.close) { lifted = false }
             try? await Task.sleep(for: .milliseconds(530))
-            lift = nil; closing = false
+            // the row's card takes over in the same frame: no fade on either side, so nothing shows through
+            var swap = Transaction(); swap.disablesAnimations = true
+            withTransaction(swap) { lift = nil; closing = false }
             stage.focused = home
             if focus != home { focus = home }
             settle()
@@ -431,8 +434,9 @@ struct V1EpisodeCard: View {
             .offset(y: focused ? 10 : 0)
             .animation(V1.fade, value: focused)
         }
-        // lifted into the panel: the panel draws it until it lands back
+        // lifted into the panel: the panel draws it until it lands back, and it comes back in one frame
         .opacity(hidden ? 0 : 1)
+        .animation(nil, value: hidden)
     }
 }
 
