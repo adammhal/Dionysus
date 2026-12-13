@@ -491,10 +491,10 @@ struct TitleView: View {
         if model.item.isShow {
             let ep = model.episodes[season]?[safe: episode]
             if let d = ReleaseStatus.day(ep?.airDate), d > Date() { return }
-            router.play = PlayRequest(item: model.item, season: season, episode: ep?.episodeNumber ?? episode + 1)
+            router.play(PlayRequest(item: model.item, season: season, episode: ep?.episodeNumber ?? episode + 1), from: stage)
         } else {
             guard playable else { return }
-            router.play = PlayRequest(item: model.item, season: nil, episode: nil)
+            router.play(PlayRequest(item: model.item, season: nil, episode: nil), from: stage)
         }
     }
 }
@@ -568,14 +568,15 @@ struct V1ActionRow: View {
     let stage: FieldStage
     @Namespace private var ns
 
-    private let h: CGFloat = 76, r: CGFloat = 21
+    /// Sleek pills (Adam, 2026-12-13: softer, not huge).
+    private let h: CGFloat = 60, r: CGFloat = 30
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             HStack(spacing: 16) {
                 Button(action: play) {
-                    Label(label, systemImage: "play.fill").font(.system(size: 29, weight: .semibold)).keyInk()
-                        .padding(.horizontal, 40).frame(height: h)
+                    Label(label, systemImage: "play.fill").font(.system(size: 24, weight: .semibold)).keyInk()
+                        .padding(.horizontal, 30).frame(height: h)
                 }
                 .v1Key(primary: true, tint: tint, corner: r)
                 .focused(focus, equals: .resume)
@@ -588,7 +589,7 @@ struct V1ActionRow: View {
                 Color.clear.frame(width: keyWidth, height: h)
                 if let trailer {
                     Button(action: trailer) {
-                        Image(systemName: "film").font(.system(size: 29, weight: .semibold)).keyInk().frame(width: h, height: h)
+                        Image(systemName: "film").font(.system(size: 23, weight: .semibold)).keyInk().frame(width: h, height: h)
                     }
                     .v1Key(primary: false, tint: tint, corner: r)
                     .focused(focus, equals: .trailer)
@@ -622,7 +623,7 @@ struct V1ActionRow: View {
                 .v1Glass(tint: V1.page.opacity(0.35), corner: 34, clear: false, id: "src", in: ns)
             } else {
                 Button { withAnimation(.bouncy(duration: 0.45)) { panel = true } } label: {
-                    Image(systemName: "list.bullet").font(.system(size: 29, weight: .semibold)).keyInk().frame(width: h, height: h)
+                    Image(systemName: "list.bullet").font(.system(size: 23, weight: .semibold)).keyInk().frame(width: h, height: h)
                 }
                 .v1Key(primary: false, tint: tint, corner: r, id: "src", in: ns)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keyWidth = $0 }

@@ -6,6 +6,8 @@ import SwiftUI
 
 let PW: Double = 1920, PH: Double = 1080
 private let gold = Color(red: 243 / 255, green: 217 / 255, blue: 164 / 255)
+/// The lamp, darkened: not-yet-loaded dots, so they stay apart from the grey buffered ones on any picture.
+private let deepGold = Color(red: 150 / 255, green: 118 / 255, blue: 62 / 255)
 
 // the sphere
 private let sphereCX = 960.0, sphereCY = 540.0, sphereR = 200.0
@@ -22,7 +24,13 @@ let slotX0 = 120.0, slotStep = 12.0, scrubY = 920.0
 private let liftHeight = 13.0
 
 final class PlayDots {
-    struct Dot { let ux, uy, uz: Double; let delay: Double; var slotX = 0.0, slotY = 0.0 }
+    struct Dot {
+        let ux, uy, uz: Double; let delay: Double
+        var slotX = 0.0, slotY = 0.0
+        /// Where it came from on the page, and where it was when it began to land or to go home.
+        var ox = 0.0, oy = 0.0, sx = 0.0, sy = 0.0
+        var ring = 0.0
+    }
     private(set) var dots: [Dot] = []
 
     // the media
@@ -61,18 +69,54 @@ final class PlayDots {
     private(set) var t = 0.0
     private var start: Date?, last: Date?
 
-    init() {
+    /// `origin`: the page's own dots, where they are on screen. 420 of them leave home for the sphere; with none
+    /// (a page without a field) they gather from a scatter across the screen.
+    init(origin: [CGPoint] = []) {
         let n = 420, golden = Double.pi * (3 - sqrt(5.0))
+        let pool = origin.filter { $0.x > -20 && $0.x < PW + 20 && $0.y > -20 && $0.y < PH + 20 }.shuffled()
         dots = (0..<n).map { i in
             let y = 1 - (2 * Double(i) + 1) / Double(n), r = sqrt(max(0, 1 - y * y)), phi = Double(i) * golden
-            return Dot(ux: cos(phi) * r, uy: y, uz: sin(phi) * r, delay: Double.random(in: 0...0.25))
+            var d = Dot(ux: cos(phi) * r, uy: y, uz: sin(phi) * r, delay: Double.random(in: 0...0.25))
+            if let o = pool[safe: i] { d.ox = o.x; d.oy = o.y } else { d.ox = .random(in: 0...PW); d.oy = .random(in: 0...PH) }
+            // the ring: every dot keeps its angle round the centre
+            d.ring = atan2(d.uy, d.ux)
+            return d
         }
+    }
+
+    /// The phase before landing, per dot: from the page to the sphere (a spring each, a little out of step), then,
+    /// if the stream is not there within a second, the sphere flattens into the loading ring, lit with the progress.
+    private static let gatherW = sqrt(45.0), gatherZ = 0.82
+    private func early(_ d: Dot, _ time: Double, swell: Double) -> (Double, Double, Double, Double) {
+        let s = Self.project(d.ux, d.uy, d.uz, time, swell: swell)
+        let u = max(0, time - d.delay * 0.6)
+        let wd = Self.gatherW * sqrt(1 - Self.gatherZ * Self.gatherZ)
+        let f = exp(-Self.gatherZ * Self.gatherW * u) * (cos(wd * u) + Self.gatherZ * Self.gatherW / wd * sin(wd * u))
+        var x = s.0 + (d.ox - s.0) * f, y = s.1 + (d.oy - s.1) * f
+        var depth = s.2
+        let b = ringBlend(time)
+        if b > 0 {
+            let a = d.ring + time * 0.6
+            let rx = sphereCX + cos(a) * sphereR, ry = sphereCY + sin(a) * sphereR
+            x += (rx - x) * b; y += (ry - y) * b
+            // lit along the ring up to the progress, clockwise from the top
+            var frac = (a + .pi / 2).truncatingRemainder(dividingBy: 2 * .pi) / (2 * .pi); if frac < 0 { frac += 1 }
+            depth = depth * (1 - b) + (frac <= progress ? 1 : -0.6) * b
+        }
+        return (x, y, depth, f)
+    }
+    /// 0 while it is a sphere, 1 once it is the ring: from one second in, over 0.6 s, unless it has landed.
+    private func ringBlend(_ time: Double) -> Double {
+        let until = landAt ?? .infinity
+        let b = min(1, max(0, (min(time, until) - 1.0) / 0.6))
+        return b * b * (3 - 2 * b)
     }
 
     /// The picture is ready: land the dots no sooner than the minimum hold. Each takes the scrubber column of its
     /// angle (clockwise from the top) at the moment it leaves.
     func ready() {
-        guard landAt == nil else { return }
+        guard landAt == nil, leaveAt == nil else { return }
+        // cached: the sphere only holds about 1.25 s in all
         let at = max(minHold, t)
         let angles = dots.map { d -> Double in
             let p = Self.project(d.ux, d.uy, d.uz, at, swell: 1)
@@ -86,6 +130,20 @@ final class PlayDots {
             dots[idx].slotY = scrubY - lift(sx, playhead: playhead)
         }
         landAt = at
+        // each dot lands from wherever it is then (on the sphere or on the ring)
+        for i in dots.indices { let p = early(dots[i], at + dots[i].delay, swell: 1 + 0.12 * progress); dots[i].sx = p.0; dots[i].sy = p.1 }
+    }
+
+    /// Back before the picture: the dots go home to the page, each from where it is.
+    private(set) var leaveAt: Double?
+    var goneHome: Bool { leaveAt.map { t > $0 + 0.75 } ?? false }
+    func goHome() {
+        guard leaveAt == nil else { return }
+        for i in dots.indices {
+            let p = landAt.map { landPos(dots[i], t, $0) } ?? { let e = early(dots[i], t, swell: 1 + 0.12 * progress); return (e.0, e.1) }()
+            dots[i].sx = p.0; dots[i].sy = p.1
+        }
+        leaveAt = t
     }
 
     func burst() {
@@ -153,7 +211,16 @@ final class PlayDots {
 
     // MARK: drawing
 
+    private func landPos(_ d: Dot, _ time: Double, _ land: Double) -> (Double, Double) {
+        let ts = land + d.delay
+        guard time >= ts else { let e = early(d, time, swell: 1 + 0.12 * progress); return (e.0, e.1) }
+        let u = time - ts
+        let f = exp(-springZeta * springW * u) * (cos(springWd * u) + springZeta * springW / springWd * sin(springWd * u))
+        return (d.slotX + (d.sx - d.slotX) * f, d.slotY + (d.sy - d.slotY) * f)
+    }
+
     func draw(_ ctx: inout GraphicsContext) {
+        if let l = leaveAt { drawHome(&ctx, t - l); return }
         if let b = burstAt { drawBurst(&ctx, t - b); return }
         guard let land = landAt, t >= land + landingLen else { drawIntro(&ctx); return }
         dotsAlpha += ((controlsOn || scrubPos != nil || sheetOpen ? 1 : 0) - dotsAlpha) * min(1, 1.0 / 60 * 7)
@@ -166,24 +233,36 @@ final class PlayDots {
 
     private func drawIntro(_ ctx: inout GraphicsContext) {
         var paths = [Path](repeating: Path(), count: 8)
-        // a cold start: the sphere brightens and swells with the progress; it fades in over its first 0.4 s
-        let swell = 1 + 0.12 * progress, glow = 0.75 + 0.25 * progress, appear = min(1, t / 0.4)
+        // a cold start: the sphere brightens and swells with the progress
+        let swell = 1 + 0.12 * progress, glow = 0.75 + 0.25 * progress
         for d in dots {
-            let ts = (landAt ?? .infinity) + d.delay
-            if t < ts {
-                let p = Self.project(d.ux, d.uy, d.uz, t, swell: swell)
-                let f = (p.2 + 1) / 2, q = min(3, Int(f * 4))
-                dot(&paths[q], p.0, p.1, 1.2 + 1.8 * (Double(q) + 0.5) / 4)
-            } else {
-                let u = t - ts, s = Self.project(d.ux, d.uy, d.uz, ts, swell: swell)
-                let f = exp(-springZeta * springW * u) * (cos(springWd * u) + springZeta * springW / springWd * sin(springWd * u))
-                let x = d.slotX + (s.0 - d.slotX) * f, y = d.slotY + (s.1 - d.slotY) * f
+            if let land = landAt, t >= land + d.delay {
+                let u = t - land - d.delay, p = landPos(d, t, land)
                 let g = min(1, u / 0.4), q = 4 + min(3, Int(g * 4))
-                dot(&paths[q], x, y, 2.0 + 0.6 * (1 - g))
+                dot(&paths[q], p.0, p.1, 2.0 + 0.6 * (1 - g))
+            } else {
+                let p = early(d, t, swell: swell)
+                // still on its way from the page: the field's own look, then the sphere's depth shading
+                let f = (p.2 + 1) / 2, q = min(3, max(0, Int(f * 4)))
+                let r = 1.2 + 1.8 * (Double(q) + 0.5) / 4
+                dot(&paths[q], p.0, p.1, r * (1 - 0.35 * abs(p.3)))
             }
         }
-        for q in 0..<4 { ctx.fill(paths[q], with: .color(gold.opacity((0.22 + 0.78 * (Double(q) + 0.5) / 4) * glow * appear))) }
+        for q in 0..<4 { ctx.fill(paths[q], with: .color(gold.opacity((0.22 + 0.78 * (Double(q) + 0.5) / 4) * glow))) }
         for q in 4..<8 { let g = (Double(q - 4) + 0.5) / 4; ctx.fill(paths[q], with: .color(gold.opacity(0.6 * (1 - g) + 0.24 * g))) }
+    }
+
+    /// Going home: a spring each, back to the dot it was on the page.
+    private func drawHome(_ ctx: inout GraphicsContext, _ u: Double) {
+        var p = Path()
+        let w = sqrt(70.0), z = 0.9, wd = w * sqrt(1 - z * z)
+        for d in dots {
+            let v = max(0, u - d.delay * 0.4)
+            let f = exp(-z * w * v) * (cos(wd * v) + z * w / wd * sin(wd * v))
+            dot(&p, d.ox + (d.sx - d.ox) * f, d.oy + (d.sy - d.oy) * f, 2.0)
+        }
+        // they settle to the field's own quiet brightness, so the page takes them over with no pop
+        ctx.fill(p, with: .color(gold.opacity(0.16 + 0.4 * max(0, 1 - u / 0.8))))
     }
 
     private func drawBurst(_ ctx: inout GraphicsContext, _ u: Double) {
@@ -214,9 +293,10 @@ final class PlayDots {
             else { dot(&rest, x, y, 2) }
         }
         ctx.fill(played, with: .color(.white.opacity(0.95)))
-        ctx.fill(buffered, with: .color(.white.opacity(0.52)))
-        ctx.fill(intro, with: .color(gold.opacity(0.42)))
-        ctx.fill(rest, with: .color(gold.opacity(0.24)))
+        // buffered reads as grey, not loaded as a darker gold, so the three hold apart over a bright picture too
+        ctx.fill(buffered, with: .color(.white.opacity(0.6)))
+        ctx.fill(intro, with: .color(deepGold.opacity(0.95)))
+        ctx.fill(rest, with: .color(deepGold.opacity(0.62)))
         ctx.fill(marks, with: .color(gold.opacity(chaptersTab ? 0.95 : 0.7)))
     }
 }

@@ -37,6 +37,18 @@ final class TVRouter: ObservableObject {
     @Published var trailer: MediaItem?
     /// Play a title or an episode (the player, spec v1.5).
     @Published var play: PlayRequest?
+    /// The page's dots at the moment Play was pressed: the player's sphere is made of them (v1.4 item 1).
+    var playOrigin: [CGPoint] = []
+    weak var playStage: FieldStage?
+
+    /// Play from a page with a dot field: its dots go to the player, and the cover opens without its own slide.
+    func play(_ r: PlayRequest, from stage: FieldStage?) {
+        playOrigin = stage?.snapshot() ?? []
+        playStage = stage
+        stage?.handOff(true)
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { play = r }
+    }
     @Published var searchText: String = ""
     /// DEBUG -ask "<words>": runs a request at launch, for screenshots.
     @Published var debugAsk: String?
@@ -166,6 +178,8 @@ struct TVRootView: View {
         .tint(Theme.lamp)
         .fullScreenCover(item: $router.openSources) { SourcesView(request: $0) }
         .fullScreenCover(item: $router.trailer) { TrailerView(item: $0) }
-        .fullScreenCover(item: $router.play) { PlayerHost(request: $0) }
+        .fullScreenCover(item: $router.play, onDismiss: { router.playStage?.handOff(false) }) {
+            PlayerHost(request: $0, origin: router.playOrigin).presentationBackground(.clear)
+        }
     }
 }

@@ -249,18 +249,18 @@ struct EpisodePanel: View {
     private var actions: some View {
         HStack(spacing: 16) {
             Button(action: play) {
-                Label("Play", systemImage: "play.fill").font(.system(size: 29, weight: .semibold)).keyInk()
-                    .padding(.horizontal, 40).frame(height: 76)
+                Label("Play", systemImage: "play.fill").font(.system(size: 24, weight: .semibold)).keyInk()
+                    .padding(.horizontal, 30).frame(height: 60)
             }
-            .v1Key(primary: true, tint: tint, corner: 21)
+            .v1Key(primary: true, tint: tint, corner: 30)
             .focused(focus, equals: .dPlay)
             // not aired yet: grey, and focus skips it (v1.6 item 1)
             .disabled(!aired).opacity(aired ? 1 : 0.38)
             Button(action: allSources) {
-                Label("Sources", systemImage: "list.bullet").font(.system(size: 29, weight: .semibold)).keyInk()
-                    .padding(.horizontal, 36).frame(height: 76)
+                Label("Sources", systemImage: "list.bullet").font(.system(size: 24, weight: .semibold)).keyInk()
+                    .padding(.horizontal, 28).frame(height: 60)
             }
-            .v1Key(primary: false, tint: tint, corner: 21)
+            .v1Key(primary: false, tint: tint, corner: 30)
             .focused(focus, equals: .dSources)
         }
         // the system picks the label colour, dark on a focused key

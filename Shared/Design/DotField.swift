@@ -25,6 +25,10 @@ final class DotField {
     private var clearFade: Float = 0
     struct Dot { var bx, by, x, y, vx, vy, ph: Float }
     private var dots: [Dot] = []
+    /// Where every dot is right now, for a hand-off (the player's sphere is made of the page's own dots).
+    func positions() -> [CGPoint] { dots.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) } }
+    /// While handing off, the page's own dots go dark: they are the ones flying away.
+    var gone = false
     private var last: Date?
     private var size: CGSize = .zero
     private var buckets = [Path](repeating: Path(), count: 17)
@@ -103,6 +107,7 @@ final class DotField {
 
     func draw(in ctx: inout GraphicsContext) {
         if size != ctx.clipBoundingRect.size { build(ctx.clipBoundingRect.size) }
+        if gone { return }
         for q in 1..<buckets.count { ctx.fill(buckets[q], with: .color(lamp.opacity(Double(q) / 16))) }
     }
 }
@@ -117,6 +122,12 @@ final class FieldStage {
     var settled = false
     var pointer: CGPoint?
     var quiet: CGRect?
+    /// The field drawn for this stage, so a hand-off can read its dots.
+    weak var field: DotField?
+    /// The page's dots, where they are now (screen points).
+    func snapshot() -> [CGPoint] { field?.positions() ?? [] }
+    /// Hide the page's own dots while they are elsewhere (in the player's sphere), and bring them back.
+    func handOff(_ away: Bool) { field?.gone = away }
     /// A row slide: layout reports the focused card already at the margin, so the field replays the move itself,
     /// carrying the obstacle from where the card was to where it lands, and the card sweeps through the dots.
     private var sweep: (dx: CGFloat, start: Date)?
@@ -149,6 +160,7 @@ struct DotFieldView: View {
     var body: some View {
         TimelineView(.animation) { tl in
             Canvas(rendersAsynchronously: true) { ctx, _ in
+                if stage.field !== field { stage.field = field }
                 field.clear = Array(stage.text.values)
                 field.settled = stage.settled
                 field.spacing = spacing; field.clearReach = clearReach; field.clearFloor = clearFloor; field.reach = reach

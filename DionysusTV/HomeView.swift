@@ -267,15 +267,15 @@ struct HomeHero: View {
                     }
                 } label: {
                     Label(entry?.isEpisode == true || !item.isShow ? "Play" : "Episodes", systemImage: "play.fill")
-                        .font(.system(size: 29, weight: .semibold)).keyInk().lineLimit(1).fixedSize()
-                        .frame(width: 210, height: 76)
+                        .font(.system(size: 24, weight: .semibold)).keyInk().lineLimit(1).fixedSize()
+                        .frame(width: 170, height: 60)
                 }
-                .v1Key(primary: true, tint: tint, corner: 21)
+                .v1Key(primary: true, tint: tint, corner: 30)
                 .disabled(!playable).opacity(playable ? 1 : 0.38)
                 Button { router.openDetail = item } label: {
-                    Text("Details").font(.system(size: 29, weight: .semibold)).keyInk().frame(width: 170, height: 76)
+                    Text("Details").font(.system(size: 24, weight: .semibold)).keyInk().frame(width: 140, height: 60)
                 }
-                .v1Key(primary: false, tint: tint, corner: 21)
+                .v1Key(primary: false, tint: tint, corner: 30)
             }
             .padding(.top, 30)
         }
