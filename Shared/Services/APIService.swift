@@ -203,7 +203,8 @@ class APIService {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         do {
             let torrentResponse = try decoder.decode(TorrentResponse.self, from: data)
-            return torrentResponse.data
+            // never a theatre copy, even from a cached server answer (spec v1.6)
+            return torrentResponse.data.filter { !Theatrical.matches($0.name) }
         } catch {
             print("[API] Decoding error for torrent search: \(error)")
             throw APIError.decodingFailed(type: "TorrentResponse")
