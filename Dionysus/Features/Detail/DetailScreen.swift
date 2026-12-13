@@ -28,6 +28,11 @@ struct DetailScreen: View {
     private func epWatched(_ s: Int, _ e: Int) -> Bool { trakt.watchedEpisodeIDs.contains("\(item.id)-\(s)-\(e)") }
 
     var body: some View {
+        // shows get the split-screen title page with the season wheel (design language v1.2)
+        if item.isShow { ShowScreen(item: item) } else { movie }
+    }
+
+    private var movie: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .bottomLeading) {

@@ -76,6 +76,11 @@ struct HomeScreen: View {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-side"), let m = vm.trendingMovies.first { state.side = Route(item: m, source: "dbg") }
             if ProcessInfo.processInfo.arguments.contains("-openDetail"), let m = vm.trendingMovies.first { state.homePath.append(Route(item: m, source: "dbg")) }
+            // -show <tmdb id>: open that show's title page
+            if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-show"), i + 1 < ProcessInfo.processInfo.arguments.count,
+               let id = Int(ProcessInfo.processInfo.arguments[i + 1]), let show = try? await APIService.shared.fetchTVShow(id: id) {
+                state.homePath.append(Route(item: .tvShow(show), source: "dbg"))
+            }
             if ProcessInfo.processInfo.arguments.contains("-fakeScroll") { try? await Task.sleep(for: .seconds(5)); state.homeScrolled = true }
             if ProcessInfo.processInfo.arguments.contains("-liveDemo"), let m = vm.trendingMovies.first { LiveDownloads.shared.demo(m) }
             if ProcessInfo.processInfo.arguments.contains("-livePreview"), let m = vm.trendingMovies.first { LiveDownloads.shared.demo(m); try? await Task.sleep(for: .seconds(2)); livePreview = m }

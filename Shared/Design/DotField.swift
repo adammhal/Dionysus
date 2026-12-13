@@ -1,3 +1,4 @@
+#if os(iOS) || os(tvOS)
 import SwiftUI
 
 // The living dot field, design language v1 section 2. Lifted from DesignLab/Sources/App.swift (120 fps on Goobert,
@@ -10,6 +11,17 @@ final class DotField {
     /// Text on screen: once the focus has settled, dots within 34 px fade out (quadratic), over about 0.4 s.
     var clear: [CGRect] = []
     var settled = false
+    /// Grid spacing in points; nil is 30 at 1920 wide (the TV).
+    var spacing: Float?
+    /// Text clearing: on the TV dots quiet to 30% within 60 pt; on the phone they clear (floor 0) within 10 pt.
+    var clearReach: Float = 60
+    var clearFloor: Float = 0.3
+    /// A finger on the glass (phone): dots within 60 pt are pushed away.
+    var pointer: CGPoint?
+    /// Quieter under this rect (the phone's artwork).
+    var quiet: CGRect?
+    /// How far the focused element pushes dots (70 on the TV, 34 on the phone).
+    var reach: Float = 70
     private var clearFade: Float = 0
     struct Dot { var bx, by, x, y, vx, vy, ph: Float }
     private var dots: [Dot] = []
@@ -23,7 +35,7 @@ final class DotField {
 
     func build(_ s: CGSize) {
         size = s; dots = []
-        let sp: Float = 30 * Float(s.width / 1920)
+        let sp: Float = spacing ?? 30 * Float(s.width / 1920)
         var r = -1
         while Float(r) * sp * 0.87 < Float(s.height) + sp { var c = -1
             while Float(c) * sp < Float(s.width) + sp {
@@ -38,7 +50,7 @@ final class DotField {
         frameTimes.append(Double(dt)); if frameTimes.count > 30 { frameTimes.removeFirst() }
         fps = 1 / max(0.001, frameTimes.reduce(0, +) / Double(frameTimes.count))
         let t = Float(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10000))
-        let k: Float = 60, cd: Float = 2 * 0.5 * sqrtf(k), h = dt / 2, pr: Float = 70
+        let k: Float = 60, cd: Float = 2 * 0.5 * sqrtf(k), h = dt / 2, pr: Float = reach
         let F = focus.map { (Float($0.minX) - 6, Float($0.minY) - 6, Float($0.width) + 12, Float($0.height) + 12) }
         for i in buckets.indices { buckets[i] = Path() }
         clearFade = settled ? min(1, clearFade + dt / 0.4) : max(0, clearFade - dt / 0.15)
@@ -60,6 +72,10 @@ final class DotField {
                     }
                     near = expf(-(inside ? 0 : d) / 160)
                 }
+                if let P = pointer {
+                    let dx = p.x - Float(P.x), dy = p.y - Float(P.y), d = sqrtf(dx * dx + dy * dy)
+                    if d < 60 && d > 0.1 { let f = 2200 * powf(1 - d / 60, 2); fx += dx / d * f; fy += dy / d * f }
+                }
                 p.vx += (-k * (p.x - hx) - cd * p.vx + fx) * h; p.vy += (-k * (p.y - hy) - cd * p.vy + fy) * h
                 p.x += p.vx * h; p.y += p.vy * h
             }
@@ -75,9 +91,10 @@ final class DotField {
                     let dx = max(x0 - p.x, 0, p.x - x1), dy = max(y0 - p.y, 0, p.y - y1)
                     dmin = min(dmin, sqrtf(dx * dx + dy * dy))
                 }
-                // a quiet, not a hole: dots under text drop to 30%, easing back over 60 px, so no edge reads as a box
-                if dmin < 60 { let u = dmin / 60, e = u * u * (3 - 2 * u); b *= 1 - clearFade * 0.7 * (1 - e) }
+                // a quiet, not a hole on the TV: dots under text drop to the floor, easing back over the reach
+                if dmin < clearReach { let u = dmin / clearReach, e = u * u * (3 - 2 * u); b *= 1 - clearFade * (1 - clearFloor) * (1 - e) }
             }
+            if let Q = quiet, CGFloat(p.x) > Q.minX, CGFloat(p.x) < Q.maxX, CGFloat(p.y) > Q.minY, CGFloat(p.y) < Q.maxY { b *= 0.35 }
             if b < 0.045 { continue }
             let q = Int(min(16, (min(0.8, b * 2) * 16).rounded())), rad = CGFloat(1.1 + 1.4 * min(1, b * 2) + spd * 0.6)
             buckets[q].addEllipse(in: CGRect(x: CGFloat(p.x) - rad, y: CGFloat(p.y) - rad, width: rad * 2, height: rad * 2))
@@ -98,6 +115,8 @@ final class FieldStage {
     var focused: AnyHashable?
     var text: [String: CGRect] = [:]
     var settled = false
+    var pointer: CGPoint?
+    var quiet: CGRect?
     /// A row slide: layout reports the focused card already at the margin, so the field replays the move itself,
     /// carrying the obstacle from where the card was to where it lands, and the card sweeps through the dots.
     private var sweep: (dx: CGFloat, start: Date)?
@@ -121,6 +140,10 @@ final class FieldStage {
 /// The field drawn behind a screen, reading the focused rect and the text rects (in the "stage" space) live.
 struct DotFieldView: View {
     let stage: FieldStage
+    var spacing: Float? = nil
+    var clearReach: Float = 60
+    var clearFloor: Float = 0.3
+    var reach: Float = 70
     @State private var field = DotField()
 
     var body: some View {
@@ -128,6 +151,8 @@ struct DotFieldView: View {
             Canvas(rendersAsynchronously: true) { ctx, _ in
                 field.clear = Array(stage.text.values)
                 field.settled = stage.settled
+                field.spacing = spacing; field.clearReach = clearReach; field.clearFloor = clearFloor; field.reach = reach
+                field.pointer = stage.pointer; field.quiet = stage.quiet
                 field.step(to: tl.date, focus: stage.focusRect(at: tl.date))
                 field.draw(in: &ctx)
             }
@@ -136,3 +161,5 @@ struct DotFieldView: View {
         .allowsHitTesting(false)
     }
 }
+
+#endif
