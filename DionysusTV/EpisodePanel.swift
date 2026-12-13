@@ -221,21 +221,19 @@ struct EpisodePanel: View {
     private var actions: some View {
         HStack(spacing: 16) {
             Button(action: play) {
-                Label("Play", systemImage: "play.fill").font(.system(size: 29, weight: .semibold))
+                Label("Play", systemImage: "play.fill").font(.system(size: 29, weight: .semibold)).keyInk()
                     .padding(.horizontal, 40).frame(height: 76)
             }
-            .buttonStyle(V1KeyPress(solid: tint))
-            .v1Glass(tint: tint.opacity(0.42), corner: 21)
+            .v1Key(primary: true, tint: tint, corner: 21)
             .focused(focus, equals: .dPlay)
             Button(action: allSources) {
-                Label("Sources", systemImage: "list.bullet").font(.system(size: 29, weight: .semibold))
+                Label("Sources", systemImage: "list.bullet").font(.system(size: 29, weight: .semibold)).keyInk()
                     .padding(.horizontal, 36).frame(height: 76)
             }
-            .buttonStyle(V1KeyPress(solid: V1.ink))
-            .v1Glass(tint: nil, corner: 21)
+            .v1Key(primary: false, tint: tint, corner: 21)
             .focused(focus, equals: .dSources)
         }
-        .foregroundStyle(.white)
+        // the system picks the label colour, dark on a focused key
         .focusSection()
     }
 

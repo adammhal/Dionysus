@@ -106,7 +106,8 @@ struct TitleView: View {
                 }
                 .offset(y: inSeasons ? -g.size.height : 0)
                 .animation(slide, value: inSeasons)
-                .disabled(lift != nil)
+                // off while the detail is open; back on the moment it closes, so focus can go home to the card
+                .disabled(lift != nil && !closing)
                 if let l = lift, let m = liftSources {
                     EpisodePanel(show: model.item, episode: l.episode, from: l.from, lifted: lifted, shown: shown, closing: closing,
                                  tint: tint, extras: liftExtras, sources: m,
@@ -322,14 +323,19 @@ struct TitleView: View {
     private func closeEpisode() {
         guard let l = lift, !closing else { return }
         closing = true; shown = false
+        let home = Spot.card(season: l.season, episode: l.index)
         Task {
-            try? await Task.sleep(for: .milliseconds(120))
+            // the wheel is live again from this frame; focus goes straight back to the held card (still hidden),
+            // before the engine can hand it to the title's Play
+            try? await Task.sleep(for: .milliseconds(20))
+            focus = home
+            try? await Task.sleep(for: .milliseconds(100))
+            if focus != home { focus = home }
             withAnimation(Panel.close) { lifted = false }
             try? await Task.sleep(for: .milliseconds(530))
             lift = nil; closing = false
-            stage.focused = Spot.card(season: l.season, episode: l.index)
-            try? await Task.sleep(for: .milliseconds(30))
-            focus = .card(season: l.season, episode: l.index)
+            stage.focused = home
+            if focus != home { focus = home }
             settle()
         }
     }
@@ -450,11 +456,10 @@ struct V1ActionRow: View {
         ZStack(alignment: .bottomLeading) {
             HStack(spacing: 16) {
                 Button(action: play) {
-                    Label(label, systemImage: "play.fill").font(.system(size: 29, weight: .semibold))
+                    Label(label, systemImage: "play.fill").font(.system(size: 29, weight: .semibold)).keyInk()
                         .padding(.horizontal, 40).frame(height: h)
                 }
-                .buttonStyle(V1KeyPress(solid: tint))
-                .v1Glass(tint: tint.opacity(0.42), corner: r)
+                .v1Key(primary: true, tint: tint, corner: r)
                 .focused(focus, equals: .resume)
                 .disabled(panel)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.resume] = $0 }
@@ -466,7 +471,7 @@ struct V1ActionRow: View {
             keyOrPanel
                 .offset(x: keyX)
         }
-        .foregroundStyle(.white)
+        // the system picks the label colour, dark on a focused key
     }
 
     /// The key sits right of Resume; the open panel keeps its right edge there and grows up and to the left.
@@ -487,10 +492,9 @@ struct V1ActionRow: View {
                 .v1Glass(tint: V1.page.opacity(0.35), corner: 34, clear: false, id: "src", in: ns)
             } else {
                 Button { withAnimation(.bouncy(duration: 0.45)) { panel = true } } label: {
-                    Image(systemName: "list.bullet").font(.system(size: 29, weight: .semibold)).frame(width: h, height: h)
+                    Image(systemName: "list.bullet").font(.system(size: 29, weight: .semibold)).keyInk().frame(width: h, height: h)
                 }
-                .buttonStyle(V1KeyPress(solid: V1.ink))
-                .v1Glass(tint: nil, corner: r, id: "src", in: ns)
+                .v1Key(primary: false, tint: tint, corner: r, id: "src", in: ns)
                 .focused(focus, equals: .sources)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.sources] = $0 }
             }
@@ -538,6 +542,33 @@ private struct PanelRows: View {
         .focused(focus, equals: .all)
     }
 }
+
+extension View {
+    /// A glass key. On tvOS 26 it is Apple's own glass button (`.glassProminent` tinted with the art colour for
+    /// the primary, `.glass` for the rest), so focus is the system's real lift, light and specular, not painted
+    /// on. Before 26 it falls back to the hand-drawn style below.
+    @ViewBuilder
+    func v1Key(primary: Bool, tint: Color, corner: CGFloat, id: String? = nil, in ns: Namespace.ID? = nil) -> some View {
+        if #available(tvOS 26.0, *) {
+            let shaped = self.buttonBorderShape(.roundedRectangle(radius: corner))
+            let styled = Group {
+                if primary { shaped.buttonStyle(.glassProminent).tint(tint.opacity(0.85)) } else { shaped.buttonStyle(.glass) }
+            }
+            if let id, let ns { styled.glassEffectID(id, in: ns) } else { styled }
+        } else {
+            self.buttonStyle(V1KeyPress(solid: primary ? tint : V1.ink))
+                .v1Glass(tint: primary ? tint.opacity(0.42) : nil, corner: corner, id: id, in: ns)
+        }
+    }
+}
+
+/// A key's label colour, following focus: white on the glass, dark on the lit focused key. tvOS glass buttons
+/// would otherwise paint the label in the tint.
+private struct KeyInk: ViewModifier {
+    @Environment(\.isFocused) private var focused
+    func body(content: Content) -> some View { content.foregroundStyle(focused ? Color.black : Color.white) }
+}
+extension View { func keyInk() -> some View { modifier(KeyInk()) } }
 
 /// Focus for a glass key (v1.1 item 8): unfocused it is glass; focused it turns solid (the art colour for the
 /// primary, ink for the rest) with a dark label, scales 1.1 and lifts. No platter, no glow.
