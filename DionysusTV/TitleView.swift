@@ -268,6 +268,8 @@ struct TitleView: View {
             settle(); return
         }
         spot[s] = e
+        // left or right inside a season: that season is the one, so the wheel zooms back in at once
+        if s == season, turning { turning = false }
         if s != season {
             season = s; turning = true
             // neighbours load ahead, so a peek never shows an empty row
