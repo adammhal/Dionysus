@@ -7,10 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0FCE46BDA5174C850F98BA9C /* OpenSubs.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB15141719687FAF9072BDBA /* OpenSubs.swift */; };
 		10E8F6C88E73C0AAD3A6E7E8 /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB8824376651337CB7C34E4 /* PlayerScreen.swift */; };
 		1FF5FA6FA4635BC40565D378 /* Secrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 629A15E85DA52D090E500AC7 /* Secrets.swift */; };
 		3FD3D0583A7B1B7E85DA6064 /* Secrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 629A15E85DA52D090E500AC7 /* Secrets.swift */; };
 		5124D7089DECB94C0D7DECA8 /* LabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1413523B12A190FE69EFA04C /* LabApp.swift */; };
+		5142DF531BBD4DD4F3618F11 /* OpenSubs.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB15141719687FAF9072BDBA /* OpenSubs.swift */; };
 		7E4CCBDA072AD6F5708B88A6 /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB8824376651337CB7C34E4 /* PlayerScreen.swift */; };
 		84BCE9F6BA247216B8DDC83B /* RealDebrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */; };
 		C038883D564AAB79E290E85D /* InstantPlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18B73959F9F52F9BF5A687C9 /* InstantPlay.swift */; };
@@ -28,6 +30,7 @@
 		3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealDebrid.swift; sourceTree = "<group>"; };
 		629A15E85DA52D090E500AC7 /* Secrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Secrets.swift; sourceTree = "<group>"; };
 		6F6EBCC73BCAE7C560EBF823 /* DionysusLabTV.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DionysusLabTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EB15141719687FAF9072BDBA /* OpenSubs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenSubs.swift; sourceTree = "<group>"; };
 		F403B374D60D4CD7D107CBDF /* DionysusLab.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DionysusLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -83,6 +86,7 @@
 			children = (
 				18B73959F9F52F9BF5A687C9 /* InstantPlay.swift */,
 				1413523B12A190FE69EFA04C /* LabApp.swift */,
+				EB15141719687FAF9072BDBA /* OpenSubs.swift */,
 				3AB8824376651337CB7C34E4 /* PlayerScreen.swift */,
 				3C2AAFF39B3A3E4A21E5B9FD /* RealDebrid.swift */,
 			);
@@ -179,6 +183,7 @@
 			files = (
 				E7866800A5338FA9BA08E0C3 /* InstantPlay.swift in Sources */,
 				5124D7089DECB94C0D7DECA8 /* LabApp.swift in Sources */,
+				0FCE46BDA5174C850F98BA9C /* OpenSubs.swift in Sources */,
 				7E4CCBDA072AD6F5708B88A6 /* PlayerScreen.swift in Sources */,
 				D288E75B50CA6AEE931E9C0A /* RealDebrid.swift in Sources */,
 				3FD3D0583A7B1B7E85DA6064 /* Secrets.swift in Sources */,
@@ -191,6 +196,7 @@
 			files = (
 				C038883D564AAB79E290E85D /* InstantPlay.swift in Sources */,
 				D5E3E87FEA82F1446A25F535 /* LabApp.swift in Sources */,
+				5142DF531BBD4DD4F3618F11 /* OpenSubs.swift in Sources */,
 				10E8F6C88E73C0AAD3A6E7E8 /* PlayerScreen.swift in Sources */,
 				84BCE9F6BA247216B8DDC83B /* RealDebrid.swift in Sources */,
 				1FF5FA6FA4635BC40565D378 /* Secrets.swift in Sources */,

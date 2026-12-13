@@ -32,6 +32,7 @@ struct PlayerScreen: View {
     @State private var firstFrame: Double?
     @State private var hud = true
     @State private var originalLanguage: String?
+    @State private var openSubs: String?
 
     var body: some View {
         ZStack {
@@ -85,7 +86,8 @@ struct PlayerScreen: View {
     /// Adam's rule (2026-12-12): always the original language's audio, always with full English subtitles
     /// (never a forced, signs-only track). Original language from TMDB; English when unknown.
     private func applyLanguageRule() async {
-        let original = await TMDBLang.original(for: torrent.filename) ?? "en"
+        let found = await TMDBLang.match(for: stream?.filename ?? torrent.filename)
+        let original = found?.language ?? "en"
         originalLanguage = original
         let wanted = audio.filter { TMDBLang.same($0.language, original) && !$0.isCommentary }
         if let current = audio.first(where: { $0.id == activeAudio }), !TMDBLang.same(current.language, original),
@@ -94,7 +96,21 @@ struct PlayerScreen: View {
         }
         let english = subs.filter { TMDBLang.same($0.language, "en") && !$0.isForced }
         // full English, not SDH when there is a plain one
-        if let t = english.first(where: { !$0.isHearingImpaired }) ?? english.first { engine.selectSubtitleTrack(index: t.id) }
+        if let t = english.first(where: { !$0.isHearingImpaired }) ?? english.first {
+            engine.selectSubtitleTrack(index: t.id)
+        } else if let found, let stream, let url = URL(string: stream.download) {
+            // none in the file: OpenSubtitles, matched to this release when it can be
+            let name = stream.filename.uppercased()
+            let se = name.firstMatch(of: /S(\d{1,2})E(\d{1,3})/)
+            do {
+                if let sub = try await OpenSubs.find(tmdbID: found.id, imdb: found.imdb, isShow: found.isShow, season: se.flatMap { Int($0.1) }, episode: se.flatMap { Int($0.2) },
+                                                     stream: url, size: stream.filesize) {
+                    engine.selectSidecarSubtitle(url: sub.url)
+                    openSubs = (sub.byHash ? "OpenSubtitles, same release" : "OpenSubtitles") + "  ·  " + String(sub.release.prefix(60))
+                    playSteps += sub.steps.map { ("Subtitles: " + $0.0, $0.1) }
+                } else { openSubs = "OpenSubtitles: none found" }
+            } catch { openSubs = error.localizedDescription }
+        }
     }
 
     /// Same moment, other copy: note the position, get the other stream, load it there.
@@ -165,7 +181,7 @@ struct PlayerScreen: View {
                 row("Time", "\(fmt(time)) / \(fmt(duration))")
                 row("Video", "source \(source)  →  output \(output)")
                 row("Audio", "\(decoder ?? "-")  ·  " + (audio.first { $0.id == activeAudio }.map(describe) ?? "-"))
-                row("Subtitle", (subs.first { $0.id == activeSub }.map(describe) ?? "off") + "  ·  original language \(originalLanguage ?? "?")")
+                row("Subtitle", (openSubs ?? subs.first { $0.id == activeSub }.map(describe) ?? "off") + "  ·  original language \(originalLanguage ?? "?")")
                 if !playSteps.isEmpty {
                     let total = playSteps.reduce(0) { $0 + $1.1 } + (firstFrame ?? 0)
                     row("Instant", String(format: "%.1f s from the words to the picture", total) + (instant.map { "  ·  source \($0.tried) of the list" } ?? ""))

@@ -94,6 +94,29 @@ enum RD {
 
 /// The title's original language from TMDB ("ja", "en"), from a release name.
 enum TMDBLang {
+    struct Match { let id: Int; let isShow: Bool; let language: String; var imdb: String? }
+
+    /// The most popular TMDB title of that name: its id, kind and original language.
+    static func match(for filename: String) async -> Match? {
+        let key = UserDefaults.standard.string(forKey: "tmdbApiKey").flatMap { $0.isEmpty ? nil : $0 } ?? Secrets.tmdbApiKey
+        let title = cleanTitle(filename)
+        guard !title.isEmpty, var c = URLComponents(string: "https://api.themoviedb.org/3/search/multi") else { return nil }
+        c.queryItems = [.init(name: "api_key", value: key), .init(name: "query", value: title)]
+        guard let url = c.url, let (data, _) = try? await URLSession.shared.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = json["results"] as? [[String: Any]],
+              let best = results.filter({ ["movie", "tv"].contains($0["media_type"] as? String ?? "") })
+                .max(by: { ($0["popularity"] as? Double ?? 0) < ($1["popularity"] as? Double ?? 0) }),
+              let id = best["id"] as? Int else { return nil }
+        let isShow = best["media_type"] as? String == "tv"
+        var m = Match(id: id, isShow: isShow, language: best["original_language"] as? String ?? "en")
+        // IMDb ids are unique across films and episodes; TMDB ids are not (OpenSubtitles mixes them up)
+        if let u = URL(string: "https://api.themoviedb.org/3/\(isShow ? "tv" : "movie")/\(id)/external_ids?api_key=\(key)"),
+           let (d, _) = try? await URLSession.shared.data(from: u),
+           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { m.imdb = j["imdb_id"] as? String }
+        return m
+    }
+
     static func original(for filename: String) async -> String? {
         let key = UserDefaults.standard.string(forKey: "tmdbApiKey").flatMap { $0.isEmpty ? nil : $0 } ?? Secrets.tmdbApiKey
         let title = cleanTitle(filename)
