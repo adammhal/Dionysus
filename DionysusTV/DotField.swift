@@ -1,0 +1,112 @@
+import SwiftUI
+
+// The living dot field, design language v1 section 2. Lifted from DesignLab/Sources/App.swift (120 fps on Goobert,
+// 2026-12-12: about 2700 dots at 30 px, 2 sub-steps, 17 opacity buckets). Added: clearing under text once settled.
+
+private let lamp = Theme.lamp
+
+/// The field: every dot a particle with a home, springs back, pushed by the focus (spec section 2).
+final class DotField {
+    /// Text on screen: once the focus has settled, dots within 34 px fade out (quadratic), over about 0.4 s.
+    var clear: [CGRect] = []
+    var settled = false
+    private var clearFade: Float = 0
+    struct Dot { var bx, by, x, y, vx, vy, ph: Float }
+    private var dots: [Dot] = []
+    private var last: Date?
+    private var size: CGSize = .zero
+    private var buckets = [Path](repeating: Path(), count: 17)
+    private var radii: [Float] = []
+    var fps: Double = 0
+    var count: Int { dots.count }
+    private var frameTimes: [Double] = []
+
+    func build(_ s: CGSize) {
+        size = s; dots = []
+        let sp: Float = 30 * Float(s.width / 1920)
+        var r = -1
+        while Float(r) * sp * 0.87 < Float(s.height) + sp { var c = -1
+            while Float(c) * sp < Float(s.width) + sp {
+                let hx = Float(c) * sp + (r % 2 != 0 ? sp / 2 : 0), hy = Float(r) * sp * 0.87
+                dots.append(Dot(bx: hx, by: hy, x: hx, y: hy, vx: 0, vy: 0, ph: (hx * 12.9898 + hy * 78.233).truncatingRemainder(dividingBy: 6.283)))
+                c += 1 }
+            r += 1 }
+    }
+
+    func step(to date: Date, focus: CGRect?) {
+        let dt = Float(min(1.0 / 30, last.map { date.timeIntervalSince($0) } ?? 1.0 / 60)); last = date
+        frameTimes.append(Double(dt)); if frameTimes.count > 30 { frameTimes.removeFirst() }
+        fps = 1 / max(0.001, frameTimes.reduce(0, +) / Double(frameTimes.count))
+        let t = Float(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10000))
+        let k: Float = 60, cd: Float = 2 * 0.5 * sqrtf(k), h = dt / 2, pr: Float = 70
+        let F = focus.map { (Float($0.minX) - 6, Float($0.minY) - 6, Float($0.width) + 12, Float($0.height) + 12) }
+        for i in buckets.indices { buckets[i] = Path() }
+        clearFade = settled ? min(1, clearFade + dt / 0.4) : max(0, clearFade - dt / 0.15)
+        let C = clear.map { (Float($0.minX), Float($0.minY), Float($0.maxX), Float($0.maxY)) }
+        for i in dots.indices {
+            var p = dots[i]
+            let hx = p.bx + sinf(p.by * 0.011 + t * 0.5 + p.ph) * 2.2, hy = p.by + cosf(p.bx * 0.009 + t * 0.42 + p.ph) * 2.2
+            var near: Float = 0
+            for _ in 0..<2 {
+                var fx: Float = 0, fy: Float = 0
+                if let (X, Y, W, H) = F {
+                    let ex = max(X, min(p.x, X + W)), ey = max(Y, min(p.y, Y + H))
+                    var dx = p.x - ex, dy = p.y - ey, d = sqrtf(dx * dx + dy * dy)
+                    let inside = p.x > X && p.x < X + W && p.y > Y && p.y < Y + H
+                    if inside || d < pr {
+                        if inside || d < 0.1 { dx = p.x - (X + W / 2); dy = p.y - (Y + H / 2); d = max(1, sqrtf(dx * dx + dy * dy)) }
+                        let f = 2600 * powf(min(1.6, 1 - (inside ? 0 : d) / pr), 2)
+                        fx += dx / d * f; fy += dy / d * f
+                    }
+                    near = expf(-(inside ? 0 : d) / 160)
+                }
+                p.vx += (-k * (p.x - hx) - cd * p.vx + fx) * h; p.vy += (-k * (p.y - hy) - cd * p.vy + fy) * h
+                p.x += p.vx * h; p.y += p.vy * h
+            }
+            dots[i] = p
+            if let (X, Y, W, H) = F, p.x > X + 6 && p.x < X + W - 6 && p.y > Y + 6 && p.y < Y + H - 6 { continue }
+            let band = sinf(p.bx * 0.0032 - p.by * 0.0014 - t * 0.34 + sinf(p.by * 0.0022 + t * 0.14) * 1.6)
+            let spd = min(1, sqrtf(p.vx * p.vx + p.vy * p.vy) / 420)
+            var b = 0.07 + 0.1 * powf(max(0, band), 1.5) + 0.45 * spd + near * 0.12
+            if clearFade > 0, !C.isEmpty {
+                // the nearest text block: inside or within 34 px fades out, quadratic
+                var dmin: Float = 1e9
+                for (x0, y0, x1, y1) in C {
+                    let dx = max(x0 - p.x, 0, p.x - x1), dy = max(y0 - p.y, 0, p.y - y1)
+                    dmin = min(dmin, sqrtf(dx * dx + dy * dy))
+                }
+                if dmin < 34 { let u = dmin / 34; b *= 1 - clearFade * (1 - u * u) }
+            }
+            if b < 0.045 { continue }
+            let q = Int(min(16, (min(0.8, b * 2) * 16).rounded())), rad = CGFloat(1.1 + 1.4 * min(1, b * 2) + spd * 0.6)
+            buckets[q].addEllipse(in: CGRect(x: CGFloat(p.x) - rad, y: CGFloat(p.y) - rad, width: rad * 2, height: rad * 2))
+        }
+    }
+
+    func draw(in ctx: inout GraphicsContext) {
+        if size != ctx.clipBoundingRect.size { build(ctx.clipBoundingRect.size) }
+        for q in 1..<buckets.count { ctx.fill(buckets[q], with: .color(lamp.opacity(Double(q) / 16))) }
+    }
+}
+
+
+/// The field drawn behind a screen. `focus` is the focused element's live rect in the "stage" space.
+struct DotFieldView: View {
+    var focus: CGRect?
+    var clear: [CGRect] = []
+    var settled = false
+    @State private var field = DotField()
+
+    var body: some View {
+        TimelineView(.animation) { tl in
+            Canvas(rendersAsynchronously: true) { ctx, _ in
+                field.clear = clear
+                field.settled = settled
+                field.step(to: tl.date, focus: focus)
+                field.draw(in: &ctx)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}

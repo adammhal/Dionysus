@@ -51,7 +51,7 @@ struct SearchView: View {
                 }
                 .scrollClipDisabled()
             }
-            .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
+            .navigationDestination(for: MediaItem.self) { TitleView(item: $0) }
             .searchable(text: $router.searchText, prompt: "A title, or an episode")
             .task(id: router.searchText) { await model.run(router.searchText) }
             .onChange(of: router.openDetail) { _, newValue in

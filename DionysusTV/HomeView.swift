@@ -90,7 +90,7 @@ struct HomeView: View {
                 .scrollClipDisabled()
                 .onScrollGeometryChange(for: Double.self) { min(1, max(0, ($0.contentOffset.y + $0.contentInsets.top) / 700)) } action: { _, v in depth = v }
             }
-            .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
+            .navigationDestination(for: MediaItem.self) { TitleView(item: $0) }
             .task {
                 await model.load()
                 await model.loadActive()
