@@ -83,10 +83,12 @@ final class PlayDots {
             let y = 1 - (2 * Double(i) + 1) / Double(n), r = sqrt(max(0, 1 - y * y)), phi = Double(i) * golden
             var d = Dot(ux: cos(phi) * r, uy: y, uz: sin(phi) * r, delay: Double.random(in: 0...0.25))
             if let o = pool[safe: i] { d.ox = o.x; d.oy = o.y } else { d.ox = .random(in: 0...PW); d.oy = .random(in: 0...PH) }
-            // the ring: every dot keeps its angle round the centre
             d.ring = atan2(d.uy, d.ux)
             return d
         }
+        // the ring: evenly spaced, in the order the dots already sit round the centre, so none crosses another
+        let order = dots.indices.sorted { dots[$0].ring < dots[$1].ring }
+        for (rank, i) in order.enumerated() { dots[i].ring = Double(rank) / Double(n) * 2 * .pi - .pi / 2 }
     }
 
     /// The phase before landing, per dot: from the page to the sphere (a spring each, a little out of step), then,
@@ -101,12 +103,13 @@ final class PlayDots {
         var depth = s.2
         let b = ringBlend(time)
         if b > 0 {
-            let a = d.ring + time * 0.6
+            // a still ring (no spin), lit clockwise from the top up to the progress, with a soft edge
+            let a = d.ring
             let rx = sphereCX + cos(a) * sphereR, ry = sphereCY + sin(a) * sphereR
             x += (rx - x) * b; y += (ry - y) * b
-            // lit along the ring up to the progress, clockwise from the top
-            var frac = (a + .pi / 2).truncatingRemainder(dividingBy: 2 * .pi) / (2 * .pi); if frac < 0 { frac += 1 }
-            depth = depth * (1 - b) + (frac <= shown ? 1 : -0.6) * b
+            let frac = (a + .pi / 2) / (2 * .pi)
+            let lit = min(1, max(0, (shown - frac) * 25 + 0.5))
+            depth = depth * (1 - b) + (lit * 1.6 - 0.6) * b
         }
         return (x, y, depth, f)
     }
@@ -206,10 +209,12 @@ final class PlayDots {
         return f + (playhead - f) * e
     }
     func cancelScrub() { scrubPos = nil; runLevel = 0 }
-    func click(_ dir: Int) {
+    func click(_ dir: Int, step: Double? = nil) {
         if runLevel > 0 { if dir != runDir { runLevel = 0 } else { runLevel = min(3, runLevel + 1) }; lastScrub = Date(); return }
-        seek(Double(dir) * scrubStep())
+        seek(Double(dir) * (step ?? scrubStep()))
     }
+    /// A skip while playing: the played dots glide there as the engine seeks.
+    func skip(to p: Double) { glideFrom = playhead; glideT = 0; playhead = p; engineTime = p }
     func hold(_ dir: Int) {
         if scrubPos == nil { scrubPos = playhead }
         if dir != runDir || runLevel == 0 { runDir = dir; runLevel = 1 } else { runLevel = min(3, runLevel + 1) }
