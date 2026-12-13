@@ -18,11 +18,39 @@ struct SettingsView: View {
                         ServiceRow(name: "Trakt", job: "Watchlist and up next", connected: TraktService.shared.isAuthenticated)
                     }
                     .frame(maxWidth: 1100)
+                    HiddenSection()
                     Spacer()
                 }
                 .padding(.leading, TV.margin).padding(.top, 70)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+        }
+    }
+}
+
+/// Titles hidden from Home. Selecting one restores it.
+struct HiddenSection: View {
+    @ObservedObject private var hidden = HiddenTitles.shared
+
+    var body: some View {
+        if !hidden.entries.isEmpty {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Hidden").font(.system(size: 32, weight: .semibold)).foregroundStyle(Theme.ink)
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 22) {
+                        ForEach(hidden.entries) { entry in
+                            Button { hidden.restore(entry) } label: {
+                                Text(entry.title).font(.system(size: 24, weight: .medium)).foregroundStyle(Theme.ink)
+                                    .padding(.horizontal, 30).padding(.vertical, 18)
+                            }
+                            .buttonStyle(LitCardStyle(radius: 22, lift: 1.04))
+                        }
+                    }
+                    .padding(.vertical, 20)
+                }
+                .scrollClipDisabled()
+            }
+            .frame(maxWidth: 1100, alignment: .leading)
         }
     }
 }

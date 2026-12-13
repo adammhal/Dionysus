@@ -234,3 +234,29 @@ class TraktService: ObservableObject {
     }
 }
 
+
+// MARK: - Recent history (Home rows: Continue Watching fallback, New Episodes, Because You Watched, Watch Again)
+
+struct TraktHistoryIDs: Decodable { let tmdb: Int? }
+struct TraktHistoryMedia: Decodable { let title: String?; let ids: TraktHistoryIDs }
+struct TraktHistoryEpisode: Decodable { let season: Int; let number: Int }
+struct TraktHistoryEntry: Decodable {
+    let watched_at: String
+    let movie: TraktHistoryMedia?
+    let show: TraktHistoryMedia?
+    let episode: TraktHistoryEpisode?
+}
+
+extension TraktService {
+    /// Recent history, newest first. `kind` is "movies" or "shows" (/sync/history/{kind}).
+    func fetchHistory(_ kind: String, limit: Int) async -> [TraktHistoryEntry] {
+        guard let token = accessToken, let url = URL(string: "https://api.trakt.tv/sync/history/\(kind)?limit=\(limit)") else { return [] }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("2", forHTTPHeaderField: "trakt-api-version")
+        request.setValue(Secrets.traktClientID, forHTTPHeaderField: "trakt-api-key")
+        guard let pair = try? await URLSession.shared.data(for: request),
+              let http = pair.1 as? HTTPURLResponse, http.statusCode == 200 else { return [] }
+        return (try? JSONDecoder().decode([TraktHistoryEntry].self, from: pair.0)) ?? []
+    }
+}

@@ -17,7 +17,7 @@ struct DionysusTVApp: App {
     }
 }
 
-enum TVTab: Hashable { case ask, home, search, library, settings }
+enum TVTab: Hashable { case ask, home, movies, shows, search, library, settings }
 
 /// A request to open the Sources sheet for one title, season and episode.
 struct SourcesRequest: Hashable {
@@ -42,6 +42,10 @@ final class TVRouter: ObservableObject {
     @Published var debugAsk: String?
     /// What is in Ask's field. Kept here so it survives the tab rebuilding its view.
     @Published var askText: String = ""
+    #if DEBUG
+    /// DEBUG -homeScroll <y>: Home scrolls to this offset at launch.
+    var homeScrollY: Double?
+    #endif
 
     init() {
         #if DEBUG
@@ -101,12 +105,17 @@ final class TVRouter: ObservableObject {
             case "search": tab = .search
             case "library": tab = .library
             case "settings": tab = .settings
+            case "movies": tab = .movies
+            case "shows": tab = .shows
+            case "home": tab = .home
             default: break
             }
         }
         if let q = value("-q") { searchText = q; tab = .search }
         if let a = value("-ask") { askText = a; tab = .ask }
         if args.contains("-askIdle") { tab = .ask }
+        // -homeScroll <y>: scrolls Home to a y offset, for the mid-scroll screenshot.
+        if let y = value("-homeScroll"), let v = Double(y) { homeScrollY = v }
         // -sources tv:<id>:<season>:<episode> or movie:<id>
         if let v = value("-sources") {
             let p = v.split(separator: ":").map(String.init)
@@ -143,11 +152,13 @@ struct TVRootView: View {
 
     var body: some View {
         TabView(selection: $router.tab) {
-            Tab("Ask", systemImage: "mic.fill", value: TVTab.ask) { AskView() }
-            Tab("Home", systemImage: "house.fill", value: TVTab.home) { HomeView() }
             Tab("Search", systemImage: "magnifyingglass", value: TVTab.search) { SearchView() }
-            Tab("Library", systemImage: "square.stack.fill", value: TVTab.library) { LibraryView() }
+            Tab("Home", systemImage: "house.fill", value: TVTab.home) { HomeView() }
+            Tab("Movies", systemImage: "film.fill", value: TVTab.movies) { HomeView(filter: .movies) }
+            Tab("Shows", systemImage: "tv.fill", value: TVTab.shows) { HomeView(filter: .shows) }
             Tab("Settings", systemImage: "gearshape.fill", value: TVTab.settings) { SettingsView() }
+            Tab("Library", systemImage: "square.stack.fill", value: TVTab.library) { LibraryView() }
+            Tab("Ask", systemImage: "mic.fill", value: TVTab.ask) { AskView() }
         }
         .tabViewStyle(.sidebarAdaptable)
         // play/pause on the Siri Remote, from anywhere: ask
