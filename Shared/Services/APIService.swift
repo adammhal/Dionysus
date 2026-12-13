@@ -529,3 +529,73 @@ class APIService {
         return response.results[currentRegion]
     }
 }
+
+// MARK: - Home rows (spec v1.6)
+
+struct TMDBCollectionHit: Codable, Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let poster_path: String?
+    let backdrop_path: String?
+}
+
+struct TMDBCollectionResponse: Codable {
+    let results: [TMDBCollectionHit]
+}
+
+struct TMDBCollectionDetail: Codable {
+    let id: Int
+    let name: String
+    let poster_path: String?
+    let backdrop_path: String?
+    let parts: [Movie]
+}
+
+struct TMDBAiredEpisode: Codable {
+    let season_number: Int
+    let episode_number: Int
+    let air_date: String?
+    let name: String?
+}
+
+struct TMDBShowAiring: Codable {
+    let last_episode_to_air: TMDBAiredEpisode?
+}
+
+extension APIService {
+    /// A TMDB URL with the key, and an optional query already written as `a=b&c=d`.
+    private func tmdbRequestURL(_ path: String, _ query: String = "") -> URL {
+        let extra = query.isEmpty ? "" : "&\(query)"
+        return URL(string: "\(baseUrl)\(path)?api_key=\(SettingsManager.shared.tmdbApiKey)\(extra)")!
+    }
+
+    func discoverMovies(_ query: String) async throws -> [Movie] {
+        let response: MovieResponse = try await fetch(from: tmdbRequestURL("/discover/movie", query))
+        return response.results
+    }
+
+    func discoverShows(_ query: String) async throws -> [TVShow] {
+        let response: TVShowResponse = try await fetch(from: tmdbRequestURL("/discover/tv", query))
+        return response.results
+    }
+
+    func recommendations(movieID: Int) async throws -> [Movie] {
+        let response: MovieResponse = try await fetch(from: tmdbRequestURL("/movie/\(movieID)/recommendations"))
+        return response.results
+    }
+
+    func searchCollections(_ name: String) async throws -> [TMDBCollectionHit] {
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? name
+        let response: TMDBCollectionResponse = try await fetch(from: tmdbRequestURL("/search/collection", "query=\(encoded)"))
+        return response.results
+    }
+
+    func fetchCollection(id: Int) async throws -> TMDBCollectionDetail {
+        try await fetch(from: tmdbRequestURL("/collection/\(id)"))
+    }
+
+    /// The show's last aired episode, for New Episodes.
+    func fetchShowAiring(id: Int) async throws -> TMDBShowAiring {
+        try await fetch(from: tmdbRequestURL("/tv/\(id)"))
+    }
+}
