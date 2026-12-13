@@ -434,8 +434,9 @@ struct V1EpisodeCard: View {
             .offset(y: focused ? 10 : 0)
             .animation(V1.fade, value: focused)
         }
-        // lifted into the panel: the panel draws it until it lands back, and it comes back in one frame
-        .opacity(hidden ? 0 : 1)
+        // lifted into the panel: the panel draws it until it lands back, and it comes back in one frame. Not quite
+        // zero: tvOS will not focus an invisible view, and focus has to be home (the card lit) before it lands
+        .opacity(hidden ? 0.02 : 1)
         .animation(nil, value: hidden)
     }
 }
