@@ -383,13 +383,13 @@ struct V1EpisodeCard: View {
     var onHold: (() -> Void)?
     let action: () -> Void
     /// A hold opens the detail; the release after it must not also play.
-    @State private var held = false
+    @State private var hold = HoldFlag()
     /// Once near, the art stays, so sliding back never blanks a card.
     @State private var seen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Button { if held { held = false } else { action() } } label: {
+            Button { if hold.held { hold.held = false } else { action() } } label: {
                 Art(url: (near || seen) ? tmdbURL(episode.stillPath ?? fallback, "w780") : nil)
                     .frame(width: V1.card.width, height: V1.card.height)
                     .background(Color.white.opacity(0.05))
@@ -402,9 +402,9 @@ struct V1EpisodeCard: View {
                     .scaleEffect(focused ? 1.07 : 1)
                     .animation(V1.spatial, value: focused)
             }
-            .buttonStyle(V1CardPress())
-            // v1.1: a long-press opens the episode, a plain click plays
-            .onLongPressGesture(minimumDuration: 0.5) { held = true; onHold?() }
+            // v1.1: a long-press opens the episode, a plain click plays. tvOS sends no long-press gesture to a
+            // Button, so the hold is timed from the press itself.
+            .buttonStyle(V1CardPress(hold: hold, onHold: onHold))
             .onChange(of: near, initial: true) { _, n in if n { seen = true } }
             .focusEffectDisabled()
             VStack(alignment: .leading, spacing: 6) {
@@ -589,10 +589,35 @@ extension View {
 
 /// A card press with no system focus platter (the white box); focus is drawn by the card itself.
 struct V1CardPress: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1).animation(V1.fade, value: configuration.isPressed)
+    var hold: HoldFlag?
+    var onHold: (() -> Void)?
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, hold: hold, onHold: onHold) }
+
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let hold: HoldFlag?
+        let onHold: (() -> Void)?
+        @State private var timer: Task<Void, Never>?
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed ? 0.97 : 1).animation(V1.fade, value: configuration.isPressed)
+                .onChange(of: configuration.isPressed) { _, down in
+                    timer?.cancel()
+                    guard down, let onHold, let hold else { return }
+                    hold.held = false
+                    timer = Task {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        guard !Task.isCancelled else { return }
+                        hold.held = true
+                        onHold()
+                    }
+                }
+        }
     }
 }
+
+/// Shared between a card's press timer and its action, so the release after a hold does not also play.
+final class HoldFlag { var held = false }
 
 /// Actions, design language v1.1: glass when unfocused, solid and ×1.1 when focused. The primary action is lamp gold.
 struct V1ActionStyle: ButtonStyle {
