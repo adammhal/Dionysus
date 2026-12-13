@@ -28,6 +28,10 @@ final class PiPKeeper: NSObject, AVPictureInPictureControllerDelegate {
         c.delegate = self
         controller = c
         session = s
+        // the engine declares a long-form audio session on tvOS, which pins "possible" to false for a host-built
+        // controller (engine docs, #116). Re-declare it plainly for the window; the HDMI link is already negotiated.
+        do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .default) }
+        catch { log("pip: audio session refused: \(error.localizedDescription)") }
         // a new controller is not "possible" for a moment; startPictureInPicture before that does nothing at all
         Task { @MainActor in
             for _ in 0..<40 where !c.isPictureInPicturePossible { try? await Task.sleep(for: .milliseconds(50)) }

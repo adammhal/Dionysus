@@ -1171,14 +1171,13 @@ final class ThumbStore {
                 let b = self.urgent.removeFirst()
                 if self.urgent.count > 3 { self.background.insert(contentsOf: self.urgent.suffix(from: 3), at: 0); self.urgent = Array(self.urgent.prefix(3)) }
                 if self.scrubber == nil, let url = self.streamURL { self.scrubber = FrameExtractor(url: url) }
-                let t0 = Date()
-                let cg = await Self.within(6) { [scrubber = self.scrubber] in await scrubber?.thumbnail(at: Double(b) * 10 + 1, maxWidth: 320) }
-                log("thumb urgent \(b * 10) s: \(cg == nil ? "none" : "ok") in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, reader \(self.scrubber == nil ? "missing" : "up")")
-                if let cg { self.keep(b, cg) } else {
-                    self.failed[b] = Date()
-                    // a read that timed out may hold its reader forever: start a fresh one
-                    let old = self.scrubber; self.scrubber = nil; Task.detached { await old?.shutdown() }
-                }
+                let t0 = Date(), reader = self.scrubber
+                // one reader for the life of the file, never killed: the first read opens the file over the network
+                // and can take many seconds on the TV; killing it on a timeout meant it never finished opening
+                let o = await reader?.thumbnailOutcome(at: Double(b) * 10 + 1, maxWidth: 320)
+                let how: String = { switch o { case .image: "ok"; case .yielded: "yielded"; case .unavailable: "unavailable"; case nil: "no reader" } }()
+                log("thumb urgent \(b * 10) s: \(how) in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s")
+                if let cg = o?.image { self.keep(b, cg) } else { self.failed[b] = Date() }
                 self.pending.remove(b)
             }
             self?.scrubWorker = nil
@@ -1209,15 +1208,13 @@ final class ThumbStore {
                 let b = self.background.removeFirst()
                 guard self.images[b] == nil else { self.pending.remove(b); continue }
                 let at = Double(b) * 10 + 1
-                var cg = await self.engine.scrubThumbnail(atSeconds: at, maxWidth: 320)
+                let engine = self.engine
+                var cg = await Self.within(3) { await engine.scrubThumbnail(atSeconds: at, maxWidth: 320) }
                 if cg == nil {
                     // its own reader on the same link, not coupled to playback's yield (it would stand aside all along
                     // on a single debrid stream)
                     if self.extractor == nil, let url = self.streamURL { self.extractor = FrameExtractor(url: url) }
-                    if let x = self.extractor {
-                        cg = await Self.within(8) { await x.thumbnail(at: at, maxWidth: 320) }
-                        if cg == nil { self.extractor = nil; Task.detached { await x.shutdown() } }
-                    }
+                    if let x = self.extractor { cg = await x.thumbnail(at: at, maxWidth: 320) }
                 }
                 log("thumb fill \(b * 10) s: \(cg == nil ? "none" : "ok")")
                 if let cg { self.keep(b, cg) } else { self.failed[b] = Date() }
