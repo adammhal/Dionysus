@@ -74,7 +74,12 @@ struct TitleView: View {
 
     /// The seasons are on screen before focus moves to a card, so the focus can reach it.
     @State private var showSeasons = false
-    private var inSeasons: Bool { if case .card = focus { return true }; return showSeasons }
+    private var inSeasons: Bool {
+        // the episode detail sits over the seasons, so the page stays on them while it is open and as it closes
+        if lift != nil { return true }
+        if case .card = focus { return true }
+        return showSeasons
+    }
 
     /// The focused season's row top on screen, and the distance between rows (v1.1: 585).
     private let line: CGFloat = 300
@@ -448,7 +453,7 @@ struct V1ActionRow: View {
                     Label(label, systemImage: "play.fill").font(.system(size: 29, weight: .semibold))
                         .padding(.horizontal, 40).frame(height: h)
                 }
-                .buttonStyle(V1KeyPress())
+                .buttonStyle(V1KeyPress(solid: tint))
                 .v1Glass(tint: tint.opacity(0.42), corner: r)
                 .focused(focus, equals: .resume)
                 .disabled(panel)
@@ -484,7 +489,7 @@ struct V1ActionRow: View {
                 Button { withAnimation(.bouncy(duration: 0.45)) { panel = true } } label: {
                     Image(systemName: "list.bullet").font(.system(size: 29, weight: .semibold)).frame(width: h, height: h)
                 }
-                .buttonStyle(V1KeyPress())
+                .buttonStyle(V1KeyPress(solid: V1.ink))
                 .v1Glass(tint: nil, corner: r, id: "src", in: ns)
                 .focused(focus, equals: .sources)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.sources] = $0 }
@@ -534,16 +539,27 @@ private struct PanelRows: View {
     }
 }
 
-/// Focus for a glass key: a lift, no platter. The glass itself answers through `.interactive()`.
+/// Focus for a glass key (v1.1 item 8): unfocused it is glass; focused it turns solid (the art colour for the
+/// primary, ink for the rest) with a dark label, scales 1.1 and lifts. No platter, no glow.
 struct V1KeyPress: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    var solid: Color = V1.ink
+    var corner: CGFloat = 21
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, solid: solid, corner: corner) }
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
+        let solid: Color
+        let corner: CGFloat
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .scaleEffect(configuration.isPressed ? 1.02 : (focused ? 1.08 : 1))
+                .foregroundStyle(focused ? Color.black : Color.white)
+                .background {
+                    RoundedRectangle(cornerRadius: corner, style: .continuous).fill(solid).opacity(focused ? 1 : 0)
+                }
+                .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 16, y: 10)
+                .scaleEffect(configuration.isPressed ? 1.04 : (focused ? 1.1 : 1))
                 .animation(V1.spatial, value: focused)
+                .animation(V1.fade, value: configuration.isPressed)
         }
     }
 }

@@ -224,14 +224,14 @@ struct EpisodePanel: View {
                 Label("Play", systemImage: "play.fill").font(.system(size: 29, weight: .semibold))
                     .padding(.horizontal, 40).frame(height: 76)
             }
-            .buttonStyle(V1KeyPress())
+            .buttonStyle(V1KeyPress(solid: tint))
             .v1Glass(tint: tint.opacity(0.42), corner: 21)
             .focused(focus, equals: .dPlay)
             Button(action: allSources) {
                 Label("Sources", systemImage: "list.bullet").font(.system(size: 29, weight: .semibold))
                     .padding(.horizontal, 36).frame(height: 76)
             }
-            .buttonStyle(V1KeyPress())
+            .buttonStyle(V1KeyPress(solid: V1.ink))
             .v1Glass(tint: nil, corner: 21)
             .focused(focus, equals: .dSources)
         }
