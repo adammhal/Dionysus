@@ -49,6 +49,12 @@ enum OK {
         return tone(hue: atan2(B, A), L: 0.84, chroma: min(0.14, max(0.075, hypot(A, B))), shrink: 0.9) ?? gold
     }
     /// A field dot: L 0.78–0.88 following the art's light, C 0.045–0.12; grey art falls to the gold hue.
+    /// A key's fill: the logo's own colour, kept deep (OKLCH L 0.48–0.66, C 0.08–0.18) so the key reads as the logo,
+    /// not a pale wash of it (Adam, 2026-12-13: the Breaking Bad Play was far lighter than its dark green logo).
+    static func key(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
+        let (L, A, B) = lab(r, g, b)
+        return tone(hue: atan2(B, A), L: min(0.66, max(0.48, L)), chroma: min(0.18, max(0.08, hypot(A, B))), shrink: 0.9) ?? gold
+    }
     static func safe(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
         let (L, A, B) = lab(r, g, b), C = hypot(A, B)
         var h = atan2(B, A), c = min(0.12, max(0.045, C * 1.15))
@@ -71,10 +77,14 @@ enum Accent {
         var raw = await hue(logo.flatMap { tmdbURL($0, "w300") }, logo: true)
         if raw == nil { raw = await hue(tmdbURL(item.backdropPath ?? item.posterPath, "w300"), logo: false) }
         let c = raw.map { OK.color(OK.accent($0.0, $0.1, $0.2)) } ?? Theme.lamp
+        if let raw { keys[c] = OK.color(OK.key(raw.0, raw.1, raw.2)) }
         cache[item.key] = c
         return c
     }
     static func cached(_ item: MediaItem) -> Color? { cache[item.key] }
+    /// The key fill that goes with a title colour from `of` (the same logo, kept deep).
+    private static var keys: [Color: Color] = [:]
+    static func key(for tint: Color) -> Color { keys[tint] ?? tint }
 
     /// The player's accent (v1.7 item 11, corrected 2026-12-13): the art's main saturated hue, the same art its
     /// background dots come from; never the logo. No saturated hue: gold.

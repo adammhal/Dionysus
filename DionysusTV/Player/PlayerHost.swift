@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import ImageIO
 import Combine
 import AetherEngine
 
@@ -55,8 +56,10 @@ final class PlaySession: ObservableObject {
 
     init(_ r: PlayRequest, origin: [CGPoint]) {
         request = r; sync = PlaySync(req: r); dots = PlayDots(origin: origin)
-        thumbs = ThumbStore(engine: engine)
+        thumbs = ThumbStore(engine: engine, key: r.item.key + "-" + String(r.season ?? 0) + "-" + String(r.episode ?? 0))
         engine.retainsVideoPipelineWhenBackgrounded = true
+        // the screen mounts the bare layer itself (AE#1110: activate audio on the native path too)
+        engine.nativeAudioSessionActivationEnabled = true
     }
 
     func start() async {
@@ -101,6 +104,8 @@ final class PlaySession: ObservableObject {
                 Task { await self.applyLanguageRule() }
                 self.startAmbient()
                 self.thumbs.prime(duration: self.engine.duration, chapters: self.chapters.map(\.startSeconds), around: self.dots.engineTime)
+                PiPKeeper.shared.prepare(self)
+                log("playing: native layer \(self.engine.nativePlayerLayer != nil), audio \(self.audio.count), subs \(self.subs.count)")
             }
             self.dots.playing = s == .playing
             if s == .paused { self.sync.update(position: self.dots.engineTime, duration: self.engine.duration, playing: false, force: true) }
@@ -250,10 +255,24 @@ final class PlaySession: ObservableObject {
     }
 
     /// Back after a while away: if the engine let go of the stream, open it again where it was.
+    /// Where it was and whether it played when the app went to the background.
+    private var away: (at: Double, playing: Bool, since: Date)?
+    func leftApp() {
+        guard phase == .playing else { return }
+        away = (dots.engineTime, engine.state == .playing || dots.playAfterSeek, Date())
+        log("left app at \(Int(dots.engineTime)) s, state \(engine.state)")
+    }
     func recover() async {
-        let lost = engine.state == .idle || engine.errorInfo != nil
-        guard phase == .playing, lost, let r = resolved else { return }
-        let at = dots.engineTime
+        guard phase == .playing, let r = resolved, let a = away else { return }
+        away = nil
+        let gone = Date().timeIntervalSince(a.since)
+        log("back after \(Int(gone)) s, state \(engine.state), error \(String(describing: engine.errorInfo))")
+        // a short trip with the pipeline intact: just carry on as it was
+        if gone < 20, engine.state == .playing || engine.state == .paused, engine.errorInfo == nil {
+            if a.playing { engine.play() }
+            return
+        }
+        let at = a.at
         waiting = true
         defer { waiting = false }
         var url = URL(string: r.stream.download)
@@ -264,7 +283,8 @@ final class PlaySession: ObservableObject {
             thumbs.reset(); thumbs.streamURL = url
             try? await engine.load(url: url!, startPosition: at)
         }
-        engine.play()
+        if a.playing { engine.play() } else { engine.pause() }
+        log("reloaded at \(Int(at)) s, state \(engine.state)")
     }
 
     func stop() {
@@ -443,7 +463,13 @@ struct PlayerHost: View {
             await session.start()
         }
         // back in the app after a while: reconnect if the stream was let go
-        .onChange(of: phase) { _, p in if p == .active { Task { await session.recover() } } }
+        .onChange(of: phase) { _, p in
+            switch p {
+            case .background: session.leftApp()
+            case .active: Task { await session.recover() }
+            default: break
+            }
+        }
         .task { await watchHide() }
         .task { await watchSeek() }
         .onChange(of: session.phase) { _, p in
@@ -489,12 +515,16 @@ struct PlayerHost: View {
                 },
                 onArrow: { d in
                     if paused { dots.click(d, step: 10) }
-                    else { let to = max(0, dots.engineTime + Double(d) * 10); dots.skip(to: to); Task { await session.engine.seek(to: to) } }
+                    else if session.engine.state == .playing { let to = max(0, dots.engineTime + Double(d) * 10); dots.skip(to: to); Task { await session.engine.seek(to: to) } }
                     poke()
                 },
                 onHold: { d in if paused { dots.hold(d) }; poke() },
                 onPlayPause: { playPause() },
                 onSelect: { tapCycle() },
+                // a click: the bar first if it is hidden, then play/pause (a touch tap cycles the times instead)
+                onClick: {
+                    if !controlsShown && dots.scrubPos == nil { poke() } else { playPause() }
+                },
                 onMenu: {
                     if dots.scrubPos != nil { cancelScrub(); poke(); return true }
                     leave(); return true
@@ -550,8 +580,13 @@ struct PlayerHost: View {
 
     // MARK: the scrubber's words
 
-    private var paused: Bool { session.engine.state != .playing }
+    /// Scrubbing is for a real pause only: not while it loads, seeks or waits (it would start playing under the scrub).
+    private var paused: Bool { session.engine.state == .paused && session.phase == .playing && dots.landed }
+    /// Play/Pause reaches both the surface and the screen's command; one press must act once.
+    @State private var lastPlayPause = Date.distantPast
     private func playPause() {
+        guard Date().timeIntervalSince(lastPlayPause) > 0.35 else { return }
+        lastPlayPause = Date()
         if dots.scrubPos != nil { confirmScrub(play: true) }
         else if session.engine.state == .playing { session.engine.pause() } else { session.engine.play() }
         poke()
@@ -661,10 +696,16 @@ struct PlayerHost: View {
             } label: { keyIcon("captions.bubble") }
                 .nativeGlassKey().focused($keyFocus, equals: 1)
             Menu {
-                Picker("Audio", selection: audioBinding) {
-                    ForEach(session.audio) { t in Text(PlayerTracks.audio(t).title + "  ·  " + PlayerTracks.audio(t).sub).tag(t.id) }
+                // plain buttons in a section (an inline Picker alone showed an empty menu on tvOS)
+                Section("Audio") {
+                    ForEach(session.audio) { t in
+                        let name = PlayerTracks.audio(t).title + "  ·  " + PlayerTracks.audio(t).sub
+                        Button { session.engine.selectAudioTrack(index: t.id) } label: {
+                            if t.id == session.activeAudio { Label(name, systemImage: "checkmark") } else { Text(name) }
+                        }
+                    }
                 }
-                .pickerStyle(.inline)
+                Button { RoutePicker.show() } label: { Label("Speaker", systemImage: "airplay.audio") }
             } label: { keyIcon("waveform") }
                 .nativeGlassKey().focused($keyFocus, equals: 2)
             if PiPKeeper.possible(session.engine) {
@@ -861,7 +902,7 @@ struct PlayerHost: View {
     }
 
     private var audioOptions: [Option] { [
-        Option(name: "Speaker", value: AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName ?? "TV", next: {}),
+        Option(name: "Speaker", value: AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName ?? "TV", next: { RoutePicker.show() }),
         Option(name: "Delay", value: Self.ms(picks.audioMs), lit: picks.audioMs != 0, next: { editTiming(.audio) }),
     ] }
     private var subOptions: [Option] { [
@@ -1056,7 +1097,28 @@ final class ThumbStore {
     private var scrubWorker: Task<Void, Never>?
     /// The stream link, for the second reader.
     var streamURL: URL?
-    init(engine: AetherEngine) { self.engine = engine }
+    /// Pictures kept on disk per title and episode, so a second open has its chapters and previews at once.
+    private let dir: URL
+    init(engine: AetherEngine, key: String) {
+        self.engine = engine
+        let safe = key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("thumbs/" + safe, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
+            if let b = Int(f.deletingPathExtension().lastPathComponent), let src = CGImageSourceCreateWithURL(f as CFURL, nil),
+               let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) { images[b] = cg }
+        }
+        log("thumbs: \(images.count) kept on disk for \(safe)")
+    }
+    private func keep(_ b: Int, _ cg: CGImage) {
+        images[b] = cg
+        let url = dir.appendingPathComponent("\(b).jpg")
+        Task.detached(priority: .utility) {
+            guard let d = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else { return }
+            CGImageDestinationAddImage(d, cg, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+            CGImageDestinationFinalize(d)
+        }
+    }
 
     private func bucket(_ s: Double) -> Int { max(0, Int(s / 10)) }
 
@@ -1109,8 +1171,14 @@ final class ThumbStore {
                 let b = self.urgent.removeFirst()
                 if self.urgent.count > 3 { self.background.insert(contentsOf: self.urgent.suffix(from: 3), at: 0); self.urgent = Array(self.urgent.prefix(3)) }
                 if self.scrubber == nil, let url = self.streamURL { self.scrubber = FrameExtractor(url: url) }
+                let t0 = Date()
                 let cg = await Self.within(6) { [scrubber = self.scrubber] in await scrubber?.thumbnail(at: Double(b) * 10 + 1, maxWidth: 320) }
-                if let cg { self.images[b] = cg } else { self.failed[b] = Date() }
+                log("thumb urgent \(b * 10) s: \(cg == nil ? "none" : "ok") in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, reader \(self.scrubber == nil ? "missing" : "up")")
+                if let cg { self.keep(b, cg) } else {
+                    self.failed[b] = Date()
+                    // a read that timed out may hold its reader forever: start a fresh one
+                    let old = self.scrubber; self.scrubber = nil; Task.detached { await old?.shutdown() }
+                }
                 self.pending.remove(b)
             }
             self?.scrubWorker = nil
@@ -1118,13 +1186,18 @@ final class ThumbStore {
     }
 
     /// A picture, or nil if it takes longer than `seconds` (a stuck read never holds the queue).
+    /// Not a task group: a group waits for every child before it returns, so a read that ignores cancellation
+    /// held the whole queue (previews "loading forever"). The first answer wins; the loser is left to finish alone.
     nonisolated static func within(_ seconds: Double, _ work: @escaping @Sendable () async -> CGImage?) async -> CGImage? {
-        await withTaskGroup(of: CGImage?.self) { g in
-            g.addTask { await work() }
-            g.addTask { try? await Task.sleep(for: .seconds(seconds)); return nil }
-            let first = await g.next() ?? nil
-            g.cancelAll()
-            return first
+        final class Once: @unchecked Sendable {
+            private let lock = NSLock(); private var c: CheckedContinuation<CGImage?, Never>?
+            init(_ c: CheckedContinuation<CGImage?, Never>) { self.c = c }
+            func resume(_ v: CGImage?) { lock.lock(); let k = c; c = nil; lock.unlock(); k?.resume(returning: v) }
+        }
+        return await withCheckedContinuation { (k: CheckedContinuation<CGImage?, Never>) in
+            let once = Once(k)
+            Task.detached { once.resume(await work()) }
+            Task.detached { try? await Task.sleep(for: .seconds(seconds)); once.resume(nil) }
         }
     }
 
@@ -1141,9 +1214,13 @@ final class ThumbStore {
                     // its own reader on the same link, not coupled to playback's yield (it would stand aside all along
                     // on a single debrid stream)
                     if self.extractor == nil, let url = self.streamURL { self.extractor = FrameExtractor(url: url) }
-                    if let x = self.extractor { cg = await Self.within(8) { await x.thumbnail(at: at, maxWidth: 320) } }
+                    if let x = self.extractor {
+                        cg = await Self.within(8) { await x.thumbnail(at: at, maxWidth: 320) }
+                        if cg == nil { self.extractor = nil; Task.detached { await x.shutdown() } }
+                    }
                 }
-                if let cg { self.images[b] = cg } else { self.failed[b] = Date() }
+                log("thumb fill \(b * 10) s: \(cg == nil ? "none" : "ok")")
+                if let cg { self.keep(b, cg) } else { self.failed[b] = Date() }
                 self.pending.remove(b)
             }
             self?.worker = nil
@@ -1239,5 +1316,26 @@ private struct SubtitleText: View {
             .padding(.horizontal, back > 0 ? 18 : 0).padding(.vertical, back > 0 ? 6 : 0)
             .background(RoundedRectangle(cornerRadius: 10).fill(.black.opacity([0, 0.5, 0.85][back])))
             .frame(maxWidth: 1500)
+    }
+}
+
+
+/// Player diagnostics, readable from the device console ("[dion]" lines).
+func log(_ s: String) { print("[dion] " + s) }
+
+/// The system's speaker and AirPlay picker, opened from a key (tvOS has no public call to present it, so the
+/// picker's own button is pressed).
+@MainActor
+enum RoutePicker {
+    private static var view: AVRoutePickerView?
+    static func show() {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        let v = view ?? AVRoutePickerView(frame: CGRect(x: -100, y: -100, width: 44, height: 44))
+        if v.superview == nil { window.addSubview(v) }
+        view = v
+        func find(_ x: UIView) -> UIButton? { (x as? UIButton) ?? x.subviews.lazy.compactMap(find).first }
+        let b = find(v)
+        log("route picker: button \(b == nil ? "missing" : "found")")
+        b?.sendActions(for: .primaryActionTriggered)
     }
 }

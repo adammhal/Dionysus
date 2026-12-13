@@ -13,6 +13,8 @@ struct ScrubSurface: UIViewRepresentable {
     var onHold: (Int) -> Void
     var onPlayPause: () -> Void
     var onSelect: () -> Void
+    /// A click of the touch surface (a press), not a touch tap.
+    var onClick: () -> Void
     var onMenu: () -> Bool
     var onDown: () -> Void
     func makeUIView(context: Context) -> SurfaceView { let v = SurfaceView(); v.h = self; return v }
@@ -65,7 +67,7 @@ final class SurfaceView: UIView, UIGestureRecognizerDelegate {
                 let w = DispatchWorkItem { [weak self] in self?.held = true; self?.h?.onHold(d) }
                 holdWork = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
             case .playPause: h?.onPlayPause()
-            case .select: h?.onSelect()
+            case .select: h?.onClick()
             case .menu: if !(h?.onMenu() ?? false) { rest.insert(p) }
             case .downArrow: h?.onDown()
             default: rest.insert(p)

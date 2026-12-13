@@ -718,12 +718,12 @@ extension View {
         if #available(tvOS 26.0, *) {
             let shaped = self.buttonBorderShape(.roundedRectangle(radius: corner))
             let styled = Group {
-                if primary { shaped.buttonStyle(.glassProminent).tint(tint.opacity(0.85)) } else { shaped.buttonStyle(.glass).tint(.white) }
+                if primary { shaped.buttonStyle(.glassProminent).tint(Accent.key(for: tint)) } else { shaped.buttonStyle(.glass).tint(.white) }
             }
             if let id, let ns { styled.glassEffectID(id, in: ns) } else { styled }
         } else {
-            self.buttonStyle(V1KeyPress(solid: primary ? tint : V1.ink))
-                .v1Glass(tint: primary ? tint.opacity(0.42) : nil, corner: corner, id: id, in: ns)
+            self.buttonStyle(V1KeyPress(solid: primary ? Accent.key(for: tint) : V1.ink))
+                .v1Glass(tint: primary ? Accent.key(for: tint).opacity(0.7) : nil, corner: corner, id: id, in: ns)
         }
     }
 }

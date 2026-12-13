@@ -19,12 +19,27 @@ final class PiPKeeper: NSObject, AVPictureInPictureControllerDelegate {
         AVPictureInPictureController.isPictureInPictureSupported() && engine.nativePlayerLayer != nil
     }
 
+    /// tvOS shows the window only for the native path's AVPlayerLayer (the engine: AVKit "does not present
+    /// sample-buffer content" on tvOS), so a software-decoded file has no window and no key.
     func start(_ s: PlaySession) {
-        guard let layer = s.engine.nativePlayerLayer, let c = AVPictureInPictureController(playerLayer: layer) else { return }
+        guard let layer = s.engine.nativePlayerLayer else { log("pip: no native layer (software path)"); return }
+        let c = (controller?.playerLayer === layer ? controller : nil) ?? AVPictureInPictureController(playerLayer: layer)
+        guard let c else { log("pip: controller refused the layer"); return }
         c.delegate = self
         controller = c
         session = s
-        c.startPictureInPicture()
+        // a new controller is not "possible" for a moment; startPictureInPicture before that does nothing at all
+        Task { @MainActor in
+            for _ in 0..<40 where !c.isPictureInPicturePossible { try? await Task.sleep(for: .milliseconds(50)) }
+            log("pip: possible \(c.isPictureInPicturePossible), starting")
+            c.startPictureInPicture()
+        }
+    }
+    /// Made ahead, once the picture is up, so the key starts the window at once.
+    func prepare(_ s: PlaySession) {
+        guard controller == nil, let layer = s.engine.nativePlayerLayer else { return }
+        controller = AVPictureInPictureController(playerLayer: layer)
+        controller?.delegate = self
     }
 
     /// The session for a screen opening on this request, if the window holds it.
@@ -43,7 +58,8 @@ final class PiPKeeper: NSObject, AVPictureInPictureControllerDelegate {
         MainActor.assumeIsolated { closeScreen?() }
     }
     nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
-        MainActor.assumeIsolated { session?.engine.pictureInPictureActive = false; session = nil; controller = nil }
+        MainActor.assumeIsolated {
+            log("pip: failed to start: \(error.localizedDescription)"); session?.engine.pictureInPictureActive = false; session = nil; controller = nil }
     }
     nonisolated func pictureInPictureController(_ c: AVPictureInPictureController,
                                                 restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
