@@ -90,19 +90,27 @@ final class DotField {
 }
 
 
-/// The field drawn behind a screen. `focus` is the focused element's live rect in the "stage" space.
-struct DotFieldView: View {
-    var focus: CGRect?
-    var clear: [CGRect] = []
+/// What the field reads every frame. A plain reference, not observed: geometry updates land here without
+/// re-rendering the screen (writing them into @State re-ran the whole wheel every animation frame).
+final class FieldStage {
+    var frames: [AnyHashable: CGRect] = [:]
+    var focused: AnyHashable?
+    var text: [String: CGRect] = [:]
     var settled = false
+    var focusRect: CGRect? { focused.flatMap { frames[$0] } }
+}
+
+/// The field drawn behind a screen, reading the focused rect and the text rects (in the "stage" space) live.
+struct DotFieldView: View {
+    let stage: FieldStage
     @State private var field = DotField()
 
     var body: some View {
         TimelineView(.animation) { tl in
             Canvas(rendersAsynchronously: true) { ctx, _ in
-                field.clear = clear
-                field.settled = settled
-                field.step(to: tl.date, focus: focus)
+                field.clear = Array(stage.text.values)
+                field.settled = stage.settled
+                field.step(to: tl.date, focus: stage.focusRect)
                 field.draw(in: &ctx)
             }
         }

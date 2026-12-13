@@ -50,15 +50,13 @@ struct TitleView: View {
     @StateObject private var model: TitleModel
     @EnvironmentObject private var router: TVRouter
     @FocusState private var focus: Spot?
-    @State private var frames: [Spot: CGRect] = [:]
-    @State private var text: [String: CGRect] = [:]
+    /// Geometry for the dot field. Not observed, so a moving card never re-renders the screen.
+    @State private var stage = FieldStage()
     @State private var season = 1
     /// Each season keeps the episode it was left on.
     @State private var spot: [Int: Int] = [:]
     @State private var turning = false
-    @State private var settled = false
     @State private var rest: Task<Void, Never>?
-    @Namespace private var rows
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
 
@@ -66,18 +64,22 @@ struct TitleView: View {
     @State private var showSeasons = false
     private var inSeasons: Bool { if case .card = focus { return true }; return showSeasons }
 
+    /// The focused season's row top on screen, and the distance between rows (v1.1: 585).
+    private let line: CGFloat = 300
+    private let gap: CGFloat = 585
+
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
                 V1.page.ignoresSafeArea()
                 art(g.size).opacity(inSeasons ? 0.0 : 1).animation(V1.fade, value: inSeasons)
-                DotFieldView(focus: focus.flatMap { frames[$0] }, clear: Array(text.values), settled: settled)
+                DotFieldView(stage: stage)
                 VStack(alignment: .leading, spacing: 0) {
                     header.frame(height: g.size.height, alignment: .bottomLeading)
-                    wheel(g.size)
+                    wheel(g.size).frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
                 }
-                .offset(y: inSeasons ? -g.size.height + 120 : 0)
-                .animation(V1.spatial, value: inSeasons)
+                .offset(y: inSeasons ? -g.size.height : 0)
+                .animation(.smooth(duration: 0.6), value: inSeasons)
             }
             .coordinateSpace(name: "stage")
         }
@@ -91,13 +93,14 @@ struct TitleView: View {
             if let i = a.firstIndex(of: "-seasons"), i + 2 < a.count, let sn = Int(a[i + 1]), let ep = Int(a[i + 2]) {
                 await model.episodes(for: sn)
                 showSeasons = true
-                withAnimation(V1.spatial) { season = sn }
+                season = sn; spot[sn] = ep
                 try? await Task.sleep(for: .milliseconds(1200))
                 focus = .card(season: sn, episode: ep)
             }
             #endif
         }
-        .onChange(of: focus) { _, f in moved(f) }
+        .onChange(of: focus) { _, f in stage.focused = f; moved(f) }
+        .onChange(of: inSeasons) { _, s in if s { stage.text["header"] = nil } }
     }
 
     // MARK: the title
@@ -130,16 +133,20 @@ struct TitleView: View {
                     Label(resumeLabel, systemImage: "play.fill")
                 }
                 .buttonStyle(V1ActionStyle(primary: true))
+                .focusEffectDisabled()
                 .focused($focus, equals: .resume)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[Spot.resume] = $0 }
                 if model.item.isShow {
-                    Button { focus = .card(season: resumeSeason, episode: spot[resumeSeason] ?? 0) } label: { Text("Episodes") }
+                    Button { focus = .card(season: season, episode: spot[season] ?? 0) } label: { Text("Episodes") }
                         .buttonStyle(V1ActionStyle())
+                        .focusEffectDisabled()
                         .focused($focus, equals: .episodes)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[Spot.episodes] = $0 }
                 }
             }
             .padding(.top, 8)
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { text["header"] = inSeasons ? nil : $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["header"] = $0 }
         .padding(.leading, V1.margin).padding(.bottom, 120)
         .focusSection()
         .defaultFocus($focus, .resume)
@@ -154,64 +161,64 @@ struct TitleView: View {
 
     // MARK: the wheel
 
+    /// Rows sit at fixed slots round one line; turning moves every row by one slot, so the rows above and below
+    /// travel with their own content (no separate dimming boxes). Only the seasons near focus are built.
     private func wheel(_ size: CGSize) -> some View {
-        let index = CGFloat(model.seasons.firstIndex { $0.seasonNumber == season } ?? 0)
-        return VStack(alignment: .leading, spacing: 0) {
-            ForEach(model.seasons) { s in
-                let here = s.seasonNumber == season
-                row(s.seasonNumber, focusedSeason: here)
-                    .frame(height: V1.rowHeight, alignment: .topLeading)
-                    // peek: the rows above and below, darkened 50%, at about 85%
-                    .opacity(here ? 1 : 0.85)
-                    .overlay { if !here { V1.page.opacity(0.5).allowsHitTesting(false) } }
-                    .animation(V1.fade, value: here)
+        let index = model.seasons.firstIndex { $0.seasonNumber == season } ?? 0
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(model.seasons.enumerated()), id: \.element.id) { i, s in
+                if abs(i - index) <= 2 {
+                    let here = i == index
+                    row(s.seasonNumber, here: here, width: size.width)
+                        // peek: the rows above and below darkened 50%, at about 85%, on the pixels themselves
+                        .colorMultiply(here ? .white : Color(white: 0.5))
+                        .opacity(here ? 1 : 0.85)
+                        .offset(y: line + CGFloat(i - index) * gap)
+                }
             }
         }
-        // the season in focus sits in the middle of the screen; while the wheel turns everything shrinks together
-        .offset(y: size.height / 2 - V1.rowHeight * 0.42 - index * V1.rowHeight - 120)
-        .scaleEffect(turning ? 0.6 : 1, anchor: UnitPoint(x: 0.05, y: (index + 0.4) / CGFloat(max(1, model.seasons.count))))
-        .animation(V1.spatial, value: index)
-        .animation(V1.spatial, value: turning)
+        // while the wheel turns everything shrinks together, round the focus line
+        .scaleEffect(turning ? 0.6 : 1, anchor: UnitPoint(x: V1.margin / size.width, y: (line + 200) / size.height))
+        .animation(.smooth(duration: 0.55), value: index)
+        .animation(.smooth(duration: 0.5), value: turning)
     }
 
-    private func row(_ n: Int, focusedSeason: Bool) -> some View {
+    private func row(_ n: Int, here: Bool, width: CGFloat) -> some View {
         let eps = model.episodes[n] ?? []
+        let at = spot[n] ?? 0
+        let step = V1.card.width + V1.gap
         return VStack(alignment: .leading, spacing: 18) {
             Text("Season \(n)").font(.system(size: 34, weight: .bold)).foregroundStyle(V1.ink)
-                .scaleEffect(focusedSeason ? 1.3 : 1, anchor: .bottomLeading)
+                .scaleEffect(here ? 1.3 : 1, anchor: .bottomLeading)
                 .padding(.leading, V1.margin)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { text["season\(n)"] = focusedSeason ? $0 : nil }
-            ScrollViewReader { reader in
-                ScrollView(.horizontal) {
-                    // not lazy: the wheel is laid out off screen and moved in with an offset, and a lazy stack
-                    // there never builds its cards (a season is at most about 25 episodes)
-                    HStack(alignment: .top, spacing: V1.gap) {
-                        ForEach(Array(eps.enumerated()), id: \.element.id) { i, ep in
-                            V1EpisodeCard(episode: ep, fallback: model.item.backdropPath, focused: focus == .card(season: n, episode: i)) {
-                                play(season: n, episode: i)
-                            }
-                            .focused($focus, equals: .card(season: n, episode: i))
-                            .prefersDefaultFocus(i == (spot[n] ?? 0), in: rows)
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { frames[.card(season: n, episode: i)] = $0 }
-                            .id(i)
-                        }
-                        if eps.isEmpty {
-                            ForEach(0..<4, id: \.self) { _ in RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.05)).frame(width: V1.card.width, height: V1.card.height) }
-                        }
-                    }
-                    .padding(.vertical, 30)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] r in stage.text["season\(n)"] = here ? r : nil }
+            // no ScrollView: the row slides by its own offset, so the focused episode always sits at the left
+            // margin with a sliver of the one before it showing
+            HStack(alignment: .top, spacing: V1.gap) {
+                if eps.isEmpty {
+                    ForEach(0..<4, id: \.self) { _ in RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.05)).frame(width: V1.card.width, height: V1.card.height) }
                 }
-                .scrollClipDisabled()
-                // the focused episode at the left margin, a sliver of the previous one showing
-                .contentMargins(.leading, V1.margin, for: .scrollContent)
-                .onChange(of: spot[n]) { _, i in
-                    if let i { withAnimation(V1.spatial) { reader.scrollTo(i, anchor: UnitPoint(x: 0.02, y: 0.5)) } }
+                ForEach(Array(eps.enumerated()), id: \.element.id) { i, ep in
+                    if i >= at - 1 && i <= at + 4 {
+                        V1EpisodeCard(episode: ep, fallback: model.item.backdropPath, focused: focus == .card(season: n, episode: i)) {
+                            play(season: n, episode: i)
+                        }
+                        .focused($focus, equals: .card(season: n, episode: i))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[Spot.card(season: n, episode: i)] = $0 }
+                    } else {
+                        Color.clear.frame(width: V1.card.width, height: V1.card.height)
+                    }
                 }
             }
+            .padding(.vertical, 30)
+            .padding(.leading, V1.margin)
+            .offset(x: -CGFloat(at) * step)
+            .animation(V1.spatial, value: at)
+            .fixedSize()
+            .frame(width: width, alignment: .leading)
         }
         .focusSection()
-        .focusScope(rows)
-        .task(id: focusedSeason) { if focusedSeason { await model.episodes(for: n) } }
+        .task(id: here) { if here { await model.episodes(for: n) } }
     }
 
     // MARK: focus
@@ -220,7 +227,7 @@ struct TitleView: View {
         guard case .card(let s, let e)? = f else { settle(); return }
         spot[s] = e
         if s != season {
-            withAnimation(V1.spatial) { season = s; turning = true }
+            season = s; turning = true
             // neighbours load ahead, so a peek never shows an empty row
             Task { for n in [s - 1, s + 1] where model.seasons.contains(where: { $0.seasonNumber == n }) { await model.episodes(for: n) } }
         }
@@ -229,13 +236,13 @@ struct TitleView: View {
 
     /// About 700 ms of rest springs the wheel back and lets the field clear under the text.
     private func settle() {
-        settled = false
+        stage.settled = false
         rest?.cancel()
         rest = Task {
             try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled else { return }
-            withAnimation(V1.spatial) { turning = false }
-            settled = true
+            if turning { turning = false }
+            stage.settled = true
         }
     }
 
@@ -273,7 +280,8 @@ struct V1EpisodeCard: View {
                     .scaleEffect(focused ? 1.07 : 1)
                     .animation(V1.spatial, value: focused)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(V1CardPress())
+            .focusEffectDisabled()
             VStack(alignment: .leading, spacing: 6) {
                 Text(episode.name).font(.system(size: 24, weight: .semibold)).foregroundStyle(V1.ink).lineLimit(1)
                 if let o = episode.overview, !o.isEmpty {
@@ -285,6 +293,13 @@ struct V1EpisodeCard: View {
             .offset(y: focused ? 10 : 0)
             .animation(V1.fade, value: focused)
         }
+    }
+}
+
+/// A card press with no system focus platter (the white box); focus is drawn by the card itself.
+struct V1CardPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1).animation(V1.fade, value: configuration.isPressed)
     }
 }
 
