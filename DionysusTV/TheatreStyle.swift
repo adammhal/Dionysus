@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // Theatre on the TV: the room is dark, the title's own art is the set, and focus is the spotlight.
 // A focused thing lifts and is lit from below by the warm lamp; everything else waits in the dark.
@@ -9,16 +10,32 @@ enum TV {
     static let spring = Animation.spring(response: 0.38, dampingFraction: 0.86)
 }
 
-/// Remote art that fades in once it has loaded.
+/// Images already loaded, kept in memory so a view built again draws them on its first frame.
+enum ArtMemo {
+    static let cache: NSCache<NSURL, UIImage> = { let c = NSCache<NSURL, UIImage>(); c.countLimit = 400; return c }()
+}
+
+/// Remote art that fades in once it has loaded. Art loaded before appears at once, with no fade: a lifted still,
+/// a card built again or a row coming back never blinks.
 struct Art: View {
     let url: URL?
+    @State private var image: UIImage?
+    @State private var shown: URL?
+
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.45))) { phase in
-            if case .success(let image) = phase {
-                image.resizable().scaledToFill().transition(.opacity)
+        let memo = url.flatMap { ArtMemo.cache.object(forKey: $0 as NSURL) }
+        ZStack {
+            if let ui = memo ?? (shown == url ? image : nil) {
+                Image(uiImage: ui).resizable().scaledToFill().transition(.opacity)
             } else {
                 Color.clear
             }
+        }
+        .task(id: url) {
+            guard let url, ArtMemo.cache.object(forKey: url as NSURL) == nil else { return }
+            guard let (data, _) = try? await URLSession.shared.data(from: url), let ui = UIImage(data: data) else { return }
+            ArtMemo.cache.setObject(ui, forKey: url as NSURL)
+            withAnimation(.easeOut(duration: 0.45)) { image = ui; shown = url }
         }
     }
 }

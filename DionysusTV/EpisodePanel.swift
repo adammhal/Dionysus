@@ -120,11 +120,21 @@ struct EpisodePanel: View {
     @ViewBuilder private var lifts: some View {
         // the still maps box to box
         let s = Panel.still
-        Art(url: tmdbURL(episode.stillPath ?? show.backdropPath, "w1280"))
+        let k = from.still.width / s.width
+        ZStack(alignment: .bottomLeading) {
+            // the row's own image first (already loaded, so nothing blinks), the sharper one over it when it lands
+            Art(url: tmdbURL(episode.stillPath ?? show.backdropPath, "w780"))
+            Art(url: tmdbURL(episode.stillPath ?? show.backdropPath, "w1280"))
+            // the card's E badge, drawn at the size it will be once scaled onto the card, there only near the card
+            Text("E\(episode.episodeNumber)").font(.system(size: 22 / k, weight: .heavy)).foregroundStyle(V1.ink)
+                .padding(.horizontal, 12 / k).frame(height: 36 / k).background(.black.opacity(0.5), in: Capsule()).padding(14 / k)
+                .opacity(lifted ? 0 : 1)
+        }
             .frame(width: s.width, height: s.height)
             .background(Color.white.opacity(0.05))
-            .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-            .scaleEffect(x: lifted ? 1 : from.still.width / s.width, y: lifted ? 1 : from.still.height / s.height, anchor: .topLeading)
+            // corners match the card exactly once scaled down onto it (30 there), 30 in the panel
+            .clipShape(RoundedRectangle(cornerRadius: lifted ? 30 : 30 / k, style: .continuous))
+            .scaleEffect(x: lifted ? 1 : k, y: lifted ? 1 : from.still.height / s.height, anchor: .topLeading)
             .offset(x: lifted ? s.minX : from.still.minX, y: lifted ? s.minY : from.still.minY)
             .allowsHitTesting(false)
         // the name scales by its line height
@@ -137,7 +147,7 @@ struct EpisodePanel: View {
         }
         // the overview is the row's own text block, scaled 1.25, so its line breaks never change
         if let o = to["overview"], let text = episode.overview, !text.isEmpty {
-            Text(text).font(.system(size: 20)).foregroundStyle(V1.ink2).lineSpacing(4)
+            Text(text).font(.system(size: 20)).foregroundStyle(V1.ink2)
                 .lineLimit(closing ? 2 : nil)
                 .frame(width: V1.card.width, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -167,7 +177,7 @@ struct EpisodePanel: View {
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { to["name"] = $0 }
                         .padding(.top, 10).padding(.bottom, 18)
                     if let text = episode.overview, !text.isEmpty {
-                        Text(text).font(.system(size: 25)).lineSpacing(5).frame(width: 650, alignment: .leading)
+                        Text(text).font(.system(size: 25)).frame(width: 650, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true).hidden()
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { to["overview"] = $0 }
                     }
