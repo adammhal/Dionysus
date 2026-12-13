@@ -1,4 +1,7 @@
 import SwiftUI
+import AVKit
+import Combine
+import AetherEngine
 
 /// What to play: a title and, for a show, the episode. Resume position comes from watch state.
 struct PlayRequest: Identifiable, Hashable {
@@ -8,15 +11,848 @@ struct PlayRequest: Identifiable, Hashable {
     let episode: Int?
 }
 
-/// The player's entry point. Until the real player lands (spec v1.5), it opens the episode's sources.
-struct PlayerHost: View {
-    let request: PlayRequest
-    @EnvironmentObject private var router: TVRouter
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        Color.black.ignoresSafeArea().task {
-            dismiss()
-            router.openSources = SourcesRequest(item: request.item, season: request.season, episode: request.episode)
+/// One playback: resolve, the engine, the language rule, sync. Publishes only what changes rarely (tracks, the
+/// phase); the clock goes straight into the dots model, never through SwiftUI state.
+@MainActor
+final class PlaySession: ObservableObject {
+    enum Phase: Equatable { case resolving, playing, failed(String) }
+    @Published var phase: Phase = .resolving
+    @Published var request: PlayRequest
+    @Published var audio: [TrackInfo] = []
+    @Published var subs: [TrackInfo] = []
+    @Published var activeAudio: Int?
+    @Published var activeSub: Int?
+    /// An OpenSubtitles file in use, by its release name.
+    @Published var sidecar: String?
+    @Published var chapters: [ChapterInfo] = []
+    @Published var waiting = false
+    @Published var episodes: [Episode] = []
+    @Published var facts: [String] = []
+    @Published var episode: Episode?
+    @Published var ambientTop: [Color] = []
+    @Published var ambientBottom: [Color] = []
+    @Published var band: Double = 0
+
+    // the engine only fails to start when FFmpeg is missing from the build, which the build itself rules out
+    let engine = try! AetherEngine()
+    let dots = PlayDots()
+    private(set) var resolved: PlayResolve.Resolved?
+    private var lang = PlayLang.Facts(language: "en", imdb: nil)
+    private var sync: PlaySync
+    private var bag = Set<AnyCancellable>()
+    private var ambientTask: Task<Void, Never>?
+    let aligner: SubtitleAligner = ServerAligner()
+
+    init(_ r: PlayRequest) { request = r; sync = PlaySync(req: r) }
+
+    func start() async {
+        if bag.isEmpty { observe() }
+        sync.onCommand = { [weak self] c in self?.command(c) }
+        sync.connect()
+        loadEpisodeInfo()
+        async let facts = PlayLang.facts(for: request.item)
+        async let resume = sync.resumePosition()
+        do {
+            let r = try await PlayResolve.run(request) { [weak self] p in self?.dots.progress = p }
+            resolved = r
+            lang = await facts
+            guard let url = URL(string: r.stream.download) else { throw PlayError.noSources }
+            try await engine.load(url: url, startPosition: await resume)
+            engine.play()
+            dots.progress = 1
+            streamFacts()
+        } catch {
+            phase = .failed(error.localizedDescription)
         }
+    }
+
+    private func observe() {
+        engine.clock.$currentTime.sink { [weak self] t in
+            guard let self else { return }
+            self.dots.engineTime = t
+            self.dots.bufferAhead = self.engine.residentRanges.first { $0.contains(t) }.map { $0.upperBound - t } ?? 0
+            self.sync.update(position: t, duration: self.engine.duration, playing: self.engine.state == .playing)
+        }.store(in: &bag)
+        engine.$duration.sink { [weak self] d in if d > 0 { self?.dots.duration = d } }.store(in: &bag)
+        engine.$state.sink { [weak self] s in
+            guard let self else { return }
+            if s == .playing, self.phase == .resolving {
+                self.phase = .playing
+                self.dots.ready()
+                Task { await self.applyLanguageRule() }
+                self.startAmbient()
+            }
+            self.dots.playing = s == .playing
+            if s == .paused { self.sync.update(position: self.dots.engineTime, duration: self.engine.duration, playing: false, force: true) }
+        }.store(in: &bag)
+        engine.$isBuffering.sink { [weak self] b in self?.waiting = b }.store(in: &bag)
+        engine.$audioTracks.sink { [weak self] in self?.audio = $0 }.store(in: &bag)
+        engine.$subtitleTracks.sink { [weak self] in self?.subs = $0 }.store(in: &bag)
+        engine.$activeAudioTrackIndex.sink { [weak self] in self?.activeAudio = $0 }.store(in: &bag)
+        engine.$activeSubtitleTrackIndex.sink { [weak self] in self?.activeSub = $0 }.store(in: &bag)
+        engine.$mediaChapters.sink { [weak self] c in self?.chapters = c; self?.dots.chapterTimes = c.map(\.startSeconds) }.store(in: &bag)
+        engine.$sourceVideoWidth.combineLatest(engine.$sourceVideoHeight).sink { [weak self] w, h in
+            guard w > 0, h > 0 else { return }
+            // a picture wider than the screen leaves bars: Ambient lights them
+            self?.band = max(0, (PH - PW * Double(h) / Double(w)) / 2)
+        }.store(in: &bag)
+    }
+
+    /// Adam's rule (2026-12-12): the original language's audio, always with full English subtitles (never forced,
+    /// plain over SDH). None in the file: OpenSubtitles, matched to this release when it can be.
+    func applyLanguageRule() async {
+        let original = lang.language
+        let wanted = audio.filter { PlayLang.same($0.language, original) && !$0.isCommentary }
+        if let current = audio.first(where: { $0.id == activeAudio }), !PlayLang.same(current.language, original),
+           let best = wanted.max(by: { ($0.channels, $0.isAtmos ? 1 : 0) < ($1.channels, $1.isAtmos ? 1 : 0) }) {
+            engine.selectAudioTrack(index: best.id)
+        }
+        let english = subs.filter { PlayLang.same($0.language, "en") && !$0.isForced }
+        if let t = english.first(where: { !$0.isHearingImpaired }) ?? english.first {
+            engine.selectSubtitleTrack(index: t.id)
+        } else {
+            await getMoreSubtitles()
+        }
+    }
+
+    func getMoreSubtitles() async {
+        guard let r = resolved, let url = URL(string: r.stream.download) else { return }
+        if let s = await PlaySubs.find(item: request.item, imdb: lang.imdb, season: request.season, episode: request.episode, stream: url, size: r.stream.filesize) {
+            engine.selectSidecarSubtitle(url: s.url)
+            sidecar = s.release
+        }
+    }
+
+    func autoTime() async -> Double? {
+        guard let r = resolved, let url = URL(string: r.stream.download) else { return nil }
+        return await aligner.offset(stream: url, subtitle: nil)
+    }
+
+    /// The same moment, the other quality (1080p and 4K).
+    func switchQuality() async {
+        guard let r = resolved, let alt = PlayResolve.other(than: r.chosen, in: r.candidates) else { return }
+        let at = dots.engineTime
+        waiting = true
+        defer { waiting = false }
+        guard let s = try? await PlayResolve.open(alt, match: r.match), let url = URL(string: s.download) else { return }
+        resolved = PlayResolve.Resolved(stream: s, chosen: alt, match: r.match, candidates: r.candidates)
+        try? await engine.load(url: url, startPosition: at)
+        engine.play()
+        streamFacts()
+    }
+    private static func is4K(_ c: PlayResolve.Candidate) -> Bool {
+        (c.quality ?? c.name).range(of: #"2160|4K|UHD"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    var hasOtherQuality: Bool { resolved.flatMap { PlayResolve.other(than: $0.chosen, in: $0.candidates) } != nil }
+    var quality: String { resolved.map { Self.is4K($0.chosen) ? "4K" : "1080p" } ?? "" }
+
+    /// Another episode of the same season, from the Episodes key or a Next command.
+    func play(episode n: Int) {
+        guard request.item.isShow else { return }
+        stop()
+        request = PlayRequest(item: request.item, season: request.season, episode: n)
+        sync = PlaySync(req: request)
+        phase = .resolving
+        resolved = nil
+        Task { await start() }
+    }
+
+    func stop() {
+        sync.update(position: dots.engineTime, duration: engine.duration, playing: false, force: true, final: true)
+        sync.close()
+        ambientTask?.cancel()
+        engine.stop()
+    }
+
+    private func command(_ c: [String: Any]) {
+        switch c["action"] as? String {
+        case "play": engine.play()
+        case "pause": engine.pause()
+        case "seek": if let p = c["position_s"] as? Double { Task { await engine.seek(to: p) } }
+        case "skip": if let o = c["offset_s"] as? Double { Task { await engine.seek(to: max(0, dots.engineTime + o)) } }
+        case "next": if let e = request.episode { play(episode: e + 1) }
+        case "previous": if let e = request.episode, e > 1 { play(episode: e - 1) }
+        case "select_audio": if let a = c["audio"] as? String, let i = Int(a) { engine.selectAudioTrack(index: i) }
+        case "select_subtitle":
+            if let s = c["subtitle"] as? String { if s == "off" { engine.clearSubtitle() } else if let i = Int(s) { engine.selectSubtitleTrack(index: i) } }
+        case "switch_source": Task { await switchQuality() }
+        default: break
+        }
+    }
+
+    private func loadEpisodeInfo() {
+        guard request.item.isShow, let s = request.season else { return }
+        Task {
+            let eps = (try? await APIService.shared.fetchSeasonDetails(tvShowId: request.item.id, seasonNumber: s).episodes) ?? []
+            episodes = eps
+            episode = eps.first { $0.episodeNumber == request.episode }
+        }
+    }
+
+    /// The stream as tags, from the engine itself.
+    private func streamFacts() {
+        var f: [String] = []
+        let h = Int(engine.sourceVideoHeight)
+        if h > 0 { f.append(h >= 2000 ? "2160p" : h >= 1000 ? "1080p" : "\(h)p") }
+        let fmt = "\(engine.sourceVideoFormat)".lowercased()
+        if fmt.contains("dolby") { f.append(engine.sourceDVProfile.map { "Dolby Vision P\($0)" } ?? "Dolby Vision") }
+        else if fmt.contains("hdr10") { f.append("HDR10") } else if fmt.contains("hlg") { f.append("HLG") }
+        if let c = engine.sourceVideoCodecName { f.append(c.uppercased()) }
+        if let fps = engine.sourceVideoFrameRate { f.append(String(format: "%.3g fps", fps)) }
+        if engine.sourceVideoBitrate > 0 { f.append(String(format: "%.1f Mb/s", Double(engine.sourceVideoBitrate) / 1_000_000)) }
+        if let a = audio.first(where: { $0.id == activeAudio }) { f.append(PlayerTracks.audioLine(a)) }
+        if let n = resolved?.chosen.size { f.append(n) }
+        f.append("Real-Debrid"); f.append("AetherEngine")
+        facts = f
+    }
+
+    /// Ambient (v1.5 item 7): every few seconds, the edge colours of what is on screen, from the engine's own
+    /// thumbnail of the current moment.
+    private func startAmbient() {
+        ambientTask?.cancel()
+        ambientTask = Task {
+            while !Task.isCancelled {
+                if band > 20, let cg = await engine.scrubThumbnail(atSeconds: dots.engineTime, maxWidth: 96) {
+                    let e = Self.edges(cg)
+                    withAnimation(.smooth(duration: 0.45)) { ambientTop = e.0; ambientBottom = e.1 }
+                }
+                try? await Task.sleep(for: .seconds(2.5))
+            }
+        }
+    }
+
+    static func edges(_ cg: CGImage) -> ([Color], [Color]) {
+        let w = 24, h = 12, bpr = w * 4
+        var px = [UInt8](repeating: 0, count: h * bpr)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return ([], []) }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        func row(_ y: Int) -> [Color] { (0..<w).map { x in let i = (y * w + x) * 4; return Color(red: Double(px[i]) / 255, green: Double(px[i + 1]) / 255, blue: Double(px[i + 2]) / 255) } }
+        return (row(h - 1), row(0))
+    }
+}
+
+enum PlayerTracks {
+    static func audioLine(_ t: TrackInfo) -> String {
+        var s = [codecName(t.codec)]
+        if t.isAtmos { s.append("Atmos") } else if t.isDTSX { s.append("DTS:X") }
+        if t.channels > 0 { s.append(t.channels == 8 ? "7.1" : t.channels == 6 ? "5.1" : t.channels == 2 ? "2.0" : t.channels == 1 ? "Mono" : "\(t.channels)ch") }
+        return s.joined(separator: " ")
+    }
+    static func codecName(_ c: String) -> String {
+        ["truehd": "TrueHD", "eac3": "Dolby Digital+", "ac3": "Dolby Digital", "dts": "DTS", "aac": "AAC", "flac": "FLAC", "opus": "Opus",
+         "subrip": "SRT", "ass": "ASS", "ssa": "SSA", "hdmv_pgs_subtitle": "PGS", "dvd_subtitle": "VobSub", "mov_text": "TX3G", "webvtt": "WebVTT"][c] ?? c.uppercased()
+    }
+    static func audio(_ t: TrackInfo) -> Track {
+        var sub = audioLine(t)
+        if t.isDefault { sub += " · Default" }
+        if t.isCommentary { sub = "Commentary · " + sub }
+        var detail = [audioLine(t)]
+        if t.bitrate > 0 { detail.append(t.bitrate >= 1_000_000 ? String(format: "%.1f Mb/s", Double(t.bitrate) / 1e6) : "\(t.bitrate / 1000) kb/s") }
+        if !t.name.isEmpty { detail.append(t.name) }
+        return Track(title: PlayLang.name(t.language), sub: sub, detail: detail.joined(separator: " · "))
+    }
+    static func sub(_ t: TrackInfo) -> Track {
+        if t.isForced { return Track(title: PlayLang.name(t.language), sub: "Forced · Skipped", detail: "", skipped: true) }
+        var bits = [codecName(t.codec), "Embedded"]
+        if t.isHearingImpaired { bits.insert("SDH", at: 0) }
+        return Track(title: PlayLang.name(t.language) + (t.isHearingImpaired ? " (SDH)" : ""), sub: bits.joined(separator: " · "),
+                     detail: ([codecName(t.codec)] + (t.name.isEmpty ? [] : [t.name])).joined(separator: " · "))
+    }
+}
+
+/// A track: what it is, how it is carried, and the read-out for the detail line.
+struct Track { let title: String, sub: String, detail: String; var skipped = false }
+/// An option shows its name and value; a click moves it to the next value.
+struct Option { let name: String, value: String; var lit = false; let next: () -> Void }
+
+/// The player screen (spec v1.5): the picture, the dots, the title, the glass keys, the C2 sheet.
+/// Laid out in 1920×1080 design points and scaled to the screen.
+struct PlayerHost: View {
+    @StateObject private var session: PlaySession
+    @Environment(\.dismiss) private var dismiss
+    @State private var controlsShown = false
+    @FocusState private var keyFocus: Int?
+    @State private var sheetOpen = false
+    @State private var tab = 0
+    @State private var tabDir = 1
+    @FocusState private var sheetFocus: SheetFocus?
+    @State private var picks = Picks()
+    @State private var editing: Timing?
+    @State private var syncing = false
+    @State private var picOn = false
+    @State private var leaving = false
+
+    init(request: PlayRequest) { _session = StateObject(wrappedValue: PlaySession(request)) }
+
+    private var dots: PlayDots { session.dots }
+
+    var body: some View {
+        GeometryReader { geo in
+            let k = min(geo.size.width / PW, geo.size.height / PH)
+            stage.frame(width: PW, height: PH).scaleEffect(k, anchor: .topLeading)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+        .ignoresSafeArea()
+        .background(Color.black.ignoresSafeArea())
+        .task { await session.start() }
+        .task { await watchHide() }
+        .task { await watchSeek() }
+        .onChange(of: session.phase) { _, p in
+            guard p == .playing else { return }
+            // the picture 0.45 s into the landing, the controls at 1.05 s, under the same dots
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(max(0, minHold - dots.t) + 0.45))
+                withAnimation(.smooth(duration: 1.0)) { picOn = true }
+                try? await Task.sleep(for: .seconds(0.6))
+                poke()
+            }
+        }
+        .onDisappear { session.stop() }
+        .onExitCommand { leave() }
+    }
+
+    private var stage: some View {
+        ZStack(alignment: .topLeading) {
+            picture
+            SubtitleText(engine: session.engine, offset: Double(picks.subMs) / 1000, size: picks.subSize, colour: picks.subColour,
+                         weight: picks.subWeight, edge: picks.subEdge, back: picks.subBack, position: picks.subPos, lift: controlsShown ? 160 : 0)
+                .frame(width: PW, height: PH).allowsHitTesting(false)
+            TimelineView(.animation) { tl in
+                let now = tl.date
+                ZStack(alignment: .topLeading) {
+                    Canvas(rendersAsynchronously: true) { ctx, _ in dots.advance(to: now); dots.draw(&ctx) }
+                    scrubLabels
+                    scrubPreview(now)
+                }
+                .frame(width: PW, height: PH)
+            }
+            .allowsHitTesting(false)
+            titleBlock
+            ScrubSurface(
+                onPan: { dx, v in
+                    let boost = abs(v) > 1800 ? 3.0 : abs(v) > 900 ? 1.8 : 1.0
+                    dots.seek(Double(dx) * 0.9 * boost); poke()
+                },
+                onArrow: { d in dots.click(d); poke() },
+                onHold: { d in dots.hold(d); poke() },
+                onPlayPause: {
+                    if dots.scrubPos != nil { dots.confirm() } else if session.engine.state == .playing { session.engine.pause() } else { session.engine.play() }
+                    poke()
+                },
+                onSelect: { tapCycle() },
+                onMenu: {
+                    if dots.scrubPos != nil { dots.cancelScrub(); poke(); return true }
+                    leave(); return true
+                },
+                onDown: { if dots.landed { openSheet() } })
+                .frame(width: PW, height: 190)
+                .offset(y: PH - 190)
+                .disabled(sheetOpen)
+            controls
+            if sheetOpen { sheet.transition(.opacity.combined(with: .offset(y: 30))) }
+            if session.waiting && session.phase == .playing { WaitRing().frame(width: PW, height: PH) }
+            if case .failed = session.phase { failed }
+        }
+        .frame(width: PW, height: PH, alignment: .topLeading)
+        .background(Color.black)
+    }
+
+    // MARK: the picture
+
+    private var picture: some View {
+        ZStack {
+            if picks.ambient, session.band > 20 {
+                VStack(spacing: 0) {
+                    bar(session.ambientTop, fadeDown: false)
+                    Spacer()
+                    bar(session.ambientBottom, fadeDown: true)
+                }
+                .frame(width: PW, height: PH)
+                .opacity(picks.ambientLevel)
+            }
+            AetherPlayerSurface(engine: session.engine).frame(width: PW, height: PH)
+        }
+        .frame(width: PW, height: PH)
+        .opacity(picOn ? (session.waiting ? 0.6 : 1) : 0)
+        .animation(.smooth(duration: 0.4), value: session.waiting)
+    }
+
+    private func bar(_ colours: [Color], fadeDown: Bool) -> some View {
+        LinearGradient(colors: colours.isEmpty ? [.black] : colours, startPoint: .leading, endPoint: .trailing)
+            .frame(width: PW + 120, height: session.band + 10)
+            .blur(radius: 28)
+            .mask(LinearGradient(colors: [.black, .black.opacity(0.35), .clear], startPoint: fadeDown ? .top : .bottom, endPoint: fadeDown ? .bottom : .top))
+            .frame(width: PW, height: session.band)
+            .clipped()
+    }
+
+    private var failed: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 54)).foregroundStyle(V1.ink3)
+            Text(session.request.item.title).font(.system(size: 36, weight: .semibold)).foregroundStyle(V1.ink2)
+        }
+        .frame(width: PW, height: PH)
+    }
+
+    // MARK: the scrubber's words
+
+    private func tapCycle() {
+        if dots.scrubPos != nil { dots.confirm(); poke(); return }
+        if !controlsShown { dots.showsEndTime = false; poke(); return }
+        if !dots.showsEndTime { dots.showsEndTime = true; dots.lastInput = Date(); return }
+        dots.showsEndTime = false
+        withAnimation(.smooth(duration: 0.3)) { controlsShown = false }
+        dots.controlsOn = false
+    }
+
+    @ViewBuilder private func scrubPreview(_ now: Date) -> some View {
+        let age = dots.scrubPos != nil ? 0 : now.timeIntervalSince(dots.lastScrub) + 1.1
+        let pos = dots.scrubPos ?? dots.playhead
+        if age < 1.4 {
+            VStack(spacing: 10) {
+                ScrubThumb(engine: session.engine, seconds: pos)
+                    .frame(width: 320, height: 180).clipShape(RoundedRectangle(cornerRadius: 14))
+                    .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
+                Text((dots.runLevel > 0 ? String(repeating: dots.runDir > 0 ? "▸" : "◂", count: dots.runLevel) + "  " : "") + clock(pos))
+                    .font(.system(size: 24, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
+            }
+            .position(x: min(max(dots.x(of: pos), 280), 1640), y: scrubY - 150 - dots.lift)
+            .opacity(age < 1.1 ? 1 : (1.4 - age) / 0.3)
+        }
+    }
+
+    private var scrubLabels: some View {
+        HStack {
+            Text(clock(dots.scrubPos ?? dots.shownHead))
+            Spacer()
+            // the second tap swaps time left for the clock time it will end
+            Text(dots.showsEndTime && dots.scrubPos == nil
+                 ? Date().addingTimeInterval(dots.duration - dots.playhead).formatted(date: .omitted, time: .shortened)
+                 : "-" + clock(dots.duration - (dots.scrubPos ?? dots.shownHead)))
+        }
+        .font(.system(size: 30, weight: .semibold).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.95))
+        .shadow(color: .black.opacity(0.5), radius: 6, y: 2)
+        .frame(width: 1680)
+        .offset(x: 120, y: scrubY + 26 - liftAmount)
+        .opacity(controlsShown ? 1 : 0)
+    }
+
+    private var titleBlock: some View {
+        let r = session.request
+        return VStack(alignment: .leading, spacing: 6) {
+            if r.item.isShow {
+                Text("\(r.item.title) · S\(r.season ?? 1) · E\(r.episode ?? 1)").font(.system(size: 26, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
+                Text(session.episode?.name ?? "").font(.system(size: 46, weight: .bold)).foregroundStyle(.white)
+            } else {
+                Text(r.item.title).font(.system(size: 46, weight: .bold)).foregroundStyle(.white)
+            }
+        }
+        .padding(.leading, 120).padding(.bottom, 230 + liftAmount)
+        .frame(width: PW, height: PH, alignment: .bottomLeading)
+        .opacity(controlsShown ? 1 : 0)
+    }
+
+    // MARK: the keys: native glass circles as native Menus (v1.5 item 5)
+
+    private var controls: some View {
+        HStack(spacing: 14) {
+            if session.request.item.isShow {
+                Menu {
+                    Section("Season \(session.request.season ?? 1)") {
+                        ForEach(session.episodes) { e in
+                            Button { session.play(episode: e.episodeNumber) } label: {
+                                if e.episodeNumber == session.request.episode { Label("\(e.episodeNumber). \(e.name)", systemImage: "checkmark") }
+                                else { Text("\(e.episodeNumber). \(e.name)") }
+                            }
+                        }
+                    }
+                } label: { keyIcon("list.bullet.rectangle") }
+                    .nativeGlassKey().focused($keyFocus, equals: 0)
+            }
+            Menu {
+                Picker("Subtitles", selection: subBinding) {
+                    Text("Off").tag(-1)
+                    ForEach(session.subs.filter { !$0.isForced }) { t in Text(PlayerTracks.sub(t).title + "  ·  " + PlayerTracks.sub(t).sub).tag(t.id) }
+                    if let s = session.sidecar { Text("English  ·  OpenSubtitles  ·  " + String(s.prefix(30))).tag(-2) }
+                }
+                .pickerStyle(.inline)
+                Button { Task { await session.getMoreSubtitles() } } label: { Text("Get more") }
+            } label: { keyIcon("captions.bubble") }
+                .nativeGlassKey().focused($keyFocus, equals: 1)
+            Menu {
+                Picker("Audio", selection: audioBinding) {
+                    ForEach(session.audio) { t in Text(PlayerTracks.audio(t).title + "  ·  " + PlayerTracks.audio(t).sub).tag(t.id) }
+                }
+                .pickerStyle(.inline)
+            } label: { keyIcon("waveform") }
+                .nativeGlassKey().focused($keyFocus, equals: 2)
+        }
+        .padding(.trailing, 120).padding(.bottom, 200 + liftAmount)
+        .frame(width: PW, height: PH, alignment: .bottomTrailing)
+        .opacity(controlsShown ? 1 : 0)
+        .disabled(!controlsShown)
+    }
+
+    private var subBinding: Binding<Int> {
+        Binding(get: { session.sidecar != nil && session.activeSub == nil ? -2 : session.activeSub ?? -1 },
+                set: { v in if v == -1 { session.engine.clearSubtitle() } else if v >= 0 { session.engine.selectSubtitleTrack(index: v) } })
+    }
+    private var audioBinding: Binding<Int> {
+        Binding(get: { session.activeAudio ?? -1 }, set: { session.engine.selectAudioTrack(index: $0) })
+    }
+
+    private func keyIcon(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 26, weight: .semibold)).frame(width: 44, height: 44)
+    }
+
+    // MARK: the C2 sheet (v1.5 item 6)
+
+    private var tabs: [String] { ["Info"] + (session.chapters.isEmpty ? [] : ["Chapters"]) + ["Audio", "Subtitles", "Video"] }
+    private func tabKind(_ i: Int) -> String { tabs[min(i, tabs.count - 1)] }
+
+    private func openSheet() {
+        poke()
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { sheetOpen = true }
+        dots.sheetOpen = true; dots.chaptersTab = tabKind(tab) == "Chapters"; dots.liftTarget = liftFor(tab)
+        Task { @MainActor in try? await Task.sleep(for: .milliseconds(60)); sheetFocus = .tab(tab) }
+    }
+    private func closeSheet() {
+        dots.sheetOpen = false; dots.focusChapter = nil; dots.chaptersTab = false
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) { sheetOpen = false }
+        dots.lastInput = Date()
+    }
+    private func liftFor(_ t: Int) -> Double { ["Info": 330, "Chapters": 300, "Audio": 390, "Subtitles": 390, "Video": 360][tabKind(t)] ?? 330 }
+    private var liftAmount: Double { sheetOpen ? liftFor(tab) : 0 }
+
+    private var sheet: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(spacing: 6) {
+                ForEach(tabs.indices, id: \.self) { i in
+                    Button { tab = i } label: { Text(tabs[i]) }
+                        .buttonStyle(TabPill(active: tab == i))
+                        .focused($sheetFocus, equals: .tab(i))
+                }
+            }
+            .focusSection()
+            .onMoveCommand { if $0 == .up { closeSheet() } }
+            ZStack(alignment: .topLeading) {
+                Group {
+                    switch tabKind(tab) {
+                    case "Info": infoPane
+                    case "Chapters": chapterPane
+                    case "Audio": tracksPane(session.audio.map(PlayerTracks.audio), ids: session.audio.map(\.id), active: session.activeAudio,
+                                             pick: { session.engine.selectAudioTrack(index: $0) }, options: audioOptions)
+                    case "Subtitles": subsPane
+                    default: videoPane
+                    }
+                }
+                .id(tab)
+                .transition(.asymmetric(insertion: .move(edge: tabDir > 0 ? .trailing : .leading).combined(with: .opacity),
+                                        removal: .move(edge: tabDir > 0 ? .leading : .trailing).combined(with: .opacity)))
+            }
+            .frame(width: 1680, height: liftFor(tab) - 90, alignment: .topLeading)
+            .mask(Rectangle().padding(-60))
+        }
+        .padding(.leading, 120).padding(.bottom, 40)
+        .frame(width: PW, height: PH, alignment: .bottomLeading)
+        .background(alignment: .bottom) {
+            LinearGradient(colors: [.clear, .black.opacity(0.6), .black.opacity(0.9)], startPoint: .top, endPoint: .bottom).frame(height: 760)
+        }
+        .onChange(of: sheetFocus) { old, f in
+            // up from the content always lands on the open tab
+            if case .tab(let i) = f, i != tab, let old, !Self.isTab(old) { sheetFocus = .tab(tab); return }
+            if case .tab = f, editing != nil { editing = nil }
+            if case .tab(let i) = f, i != tab {
+                tabDir = i > tab ? 1 : -1
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) { tab = i }
+                dots.liftTarget = liftFor(i)
+            }
+            dots.chaptersTab = tabKind(tab) == "Chapters"
+            if case .chapter(let c) = f { dots.focusChapter = c } else { dots.focusChapter = nil }
+            dots.lastInput = Date()
+        }
+        .onExitCommand { closeSheet() }
+    }
+
+    static func isTab(_ f: SheetFocus) -> Bool { if case .tab = f { return true }; return false }
+
+    private var infoPane: some View {
+        let r = session.request, ep = session.episode
+        return HStack(alignment: .top, spacing: 30) {
+            Art(url: tmdbURL(ep?.stillPath ?? r.item.backdropPath, "w780")).frame(width: 360, height: 203).clipShape(RoundedRectangle(cornerRadius: 16))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    Text(ep?.name ?? r.item.title).font(.system(size: 34, weight: .bold)).foregroundStyle(.white)
+                    if r.item.isShow { Text("Season \(r.season ?? 1) · Episode \(r.episode ?? 1)").font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.lamp) }
+                }
+                Text(ep?.overview ?? r.item.underlyingMedia.overview).font(.system(size: 23)).foregroundStyle(.white.opacity(0.78)).lineLimit(3).frame(width: 1200, alignment: .leading)
+                FactRow(facts: Array(session.facts.prefix(6)))
+            }
+            .focusable().focused($sheetFocus, equals: .item(0))
+        }
+    }
+
+    private var chapterPane: some View {
+        HStack(spacing: 24) {
+            ForEach(Array(session.chapters.prefix(8).enumerated()), id: \.offset) { i, c in
+                Button { dots.scrubPos = c.startSeconds; dots.confirm(); closeSheet() } label: {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ScrubThumb(engine: session.engine, seconds: c.startSeconds + 2).frame(width: 250, height: 141).clipShape(RoundedRectangle(cornerRadius: 12))
+                        HStack(spacing: 6) {
+                            Text(clock(c.startSeconds)).foregroundStyle(Theme.lamp).monospacedDigit()
+                            Text(c.name).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                        }.font(.system(size: 21, weight: .semibold))
+                    }
+                    .frame(width: 250, alignment: .leading)
+                }
+                .buttonStyle(.borderless)
+                .focused($sheetFocus, equals: .chapter(i))
+            }
+        }
+    }
+
+    private func tracksPane(_ tracks: [Track], ids: [Int], active: Int?, pick: @escaping (Int) -> Void, options: [Option]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("TRACKS").font(.system(size: 16, weight: .bold)).kerning(1.6).foregroundStyle(.white.opacity(0.45))
+            HStack(spacing: 12) {
+                ForEach(tracks.indices, id: \.self) { i in
+                    Button { if !tracks[i].skipped, i < ids.count { pick(ids[i]) } } label: { TrackLabel(track: tracks[i]) }
+                        .buttonStyle(CardPill(on: i < ids.count && ids[i] == active, dim: tracks[i].skipped))
+                        .focused($sheetFocus, equals: .item(i))
+                }
+            }
+            .focusSection()
+            Text(editing == nil ? "OPTIONS" : editing == .subs ? "TIMING" : "DELAY").font(.system(size: 16, weight: .bold)).kerning(1.6).foregroundStyle(.white.opacity(0.45)).padding(.top, 6)
+            ZStack(alignment: .leading) {
+                if let e = editing { timingEditor(e).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                else {
+                    HStack(spacing: 10) {
+                        ForEach(options.indices, id: \.self) { i in
+                            Button { options[i].next() } label: { OptionLabel(name: options[i].name, value: options[i].value) }
+                                .buttonStyle(CardPill(on: options[i].lit, dim: false))
+                                .focused($sheetFocus, equals: .opt(i))
+                        }
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .focusSection()
+            detailLine(tracks: tracks, ids: ids, active: active)
+        }
+    }
+
+    private var subsPane: some View {
+        var tracks = session.subs.map(PlayerTracks.sub), ids = session.subs.map(\.id)
+        tracks.insert(Track(title: "Off", sub: "None", detail: ""), at: 0); ids.insert(-1, at: 0)
+        if let s = session.sidecar { tracks.append(Track(title: "English", sub: "SRT · OpenSubtitles", detail: s)); ids.append(-2) }
+        tracks.append(Track(title: "Get more", sub: "OpenSubtitles", detail: "")); ids.append(-3)
+        let active = session.activeSub ?? (session.sidecar != nil ? -2 : -1)
+        return tracksPane(tracks, ids: ids, active: active, pick: { id in
+            switch id {
+            case -1: session.engine.clearSubtitle()
+            case -2: break
+            case -3: Task { await session.getMoreSubtitles() }
+            default: session.engine.selectSubtitleTrack(index: id)
+            }
+        }, options: subOptions)
+    }
+
+    private func detailLine(tracks: [Track], ids: [Int], active: Int?) -> some View {
+        var text = ids.firstIndex(where: { $0 == active }).map { tracks[$0].detail } ?? ""
+        if case .item(let i) = sheetFocus, i < tracks.count { text = tracks[i].detail }
+        return Text(text).font(.system(size: 21, weight: .medium)).foregroundStyle(.white.opacity(0.62))
+            .contentTransition(.opacity).animation(.smooth(duration: 0.2), value: text)
+    }
+
+    private var audioOptions: [Option] { [
+        Option(name: "Speaker", value: AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName ?? "TV", next: {}),
+        Option(name: "Delay", value: Self.ms(picks.audioMs), lit: picks.audioMs != 0, next: { editTiming(.audio) }),
+    ] }
+    private var subOptions: [Option] { [
+        Option(name: "Timing", value: (picks.subSynced ? "Auto  " : "") + Self.secs(picks.subMs), lit: picks.subMs != 0 || picks.subSynced, next: { editTiming(.subs) }),
+        Option(name: "Size", value: ["Medium", "Large", "Small"][picks.subSize], next: { picks.subSize = (picks.subSize + 1) % 3 }),
+        Option(name: "Colour", value: ["White", "Yellow", "Lamp"][picks.subColour], next: { picks.subColour = (picks.subColour + 1) % 3 }),
+        Option(name: "Weight", value: ["Semibold", "Regular", "Bold"][picks.subWeight], next: { picks.subWeight = (picks.subWeight + 1) % 3 }),
+        Option(name: "Edge", value: ["Shadow", "Outline", "None"][picks.subEdge], next: { picks.subEdge = (picks.subEdge + 1) % 3 }),
+        Option(name: "Background", value: ["Off", "Dim", "Solid"][picks.subBack], lit: picks.subBack > 0, next: { picks.subBack = (picks.subBack + 1) % 3 }),
+        Option(name: "Position", value: ["Bottom", "Raised", "Top"][picks.subPos], next: { picks.subPos = (picks.subPos + 1) % 3 }),
+    ] }
+
+    enum Timing { case subs, audio }
+    private func editTiming(_ t: Timing) {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { editing = t }
+        Task { @MainActor in try? await Task.sleep(for: .milliseconds(80)); sheetFocus = .opt(t == .subs ? 2 : 1) }
+    }
+    static func secs(_ ms: Int) -> String { ms == 0 ? "0.0 s" : String(format: "%+.1f s", Double(ms) / 1000) }
+    static func ms(_ ms: Int) -> String { ms == 0 ? "0 ms" : String(format: "%+d ms", ms) }
+
+    private func timingEditor(_ t: Timing) -> some View {
+        let steps = t == .subs ? [-500, -100, 100, 500] : [-50, -10, 10, 50]
+        let value = t == .subs ? Self.secs(picks.subMs) : Self.ms(picks.audioMs)
+        func nudge(_ d: Int) {
+            if t == .subs { picks.subMs += d; picks.subSynced = false }
+            else { picks.audioMs += d; session.engine.setAudioDelay(Double(picks.audioMs) / 1000) }
+        }
+        return HStack(spacing: 10) {
+            ForEach(0..<2, id: \.self) { i in
+                Button { nudge(steps[i]) } label: { OptionLabel(name: "", value: t == .subs ? String(format: "%.1f", Double(steps[i]) / 1000) : "\(steps[i])") }
+                    .buttonStyle(CardPill(on: false, dim: false)).focused($sheetFocus, equals: .opt(i))
+            }
+            Text(syncing ? "· · ·" : value).font(.system(size: 30, weight: .bold).monospacedDigit()).foregroundStyle(.white)
+                .frame(width: 170).contentTransition(.numericText()).animation(.snappy, value: value)
+            ForEach(2..<4, id: \.self) { i in
+                Button { nudge(steps[i]) } label: { OptionLabel(name: "", value: t == .subs ? String(format: "+%.1f", Double(steps[i]) / 1000) : "+\(steps[i])") }
+                    .buttonStyle(CardPill(on: false, dim: false)).focused($sheetFocus, equals: .opt(i))
+            }
+            if t == .subs {
+                Button {
+                    syncing = true
+                    Task { @MainActor in
+                        if let o = await session.autoTime() { picks.subMs = Int(o * 1000); picks.subSynced = true }
+                        syncing = false
+                    }
+                } label: { OptionLabel(name: "", value: "Auto") }
+                    .buttonStyle(CardPill(on: picks.subSynced, dim: false)).focused($sheetFocus, equals: .opt(4))
+            }
+            Button { withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { editing = nil } } label: { OptionLabel(name: "", value: "Done") }
+                .buttonStyle(CardPill(on: false, dim: false)).focused($sheetFocus, equals: .opt(5))
+        }
+    }
+
+    private var videoPane: some View {
+        var opts = [
+            Option(name: "Speed", value: ["Normal", "1.25×", "1.5×", "0.75×"][picks.speed], lit: picks.speed > 0, next: {
+                picks.speed = (picks.speed + 1) % 4; session.engine.setRate([1, 1.25, 1.5, 0.75][picks.speed])
+            }),
+            Option(name: "Ambient", value: ["Balanced", "Vivid", "Subtle", "Off"][picks.ambientMode], lit: picks.ambientMode != 3, next: {
+                withAnimation(.smooth(duration: 0.5)) { picks.ambientMode = (picks.ambientMode + 1) % 4 }
+            }),
+        ]
+        if session.hasOtherQuality {
+            opts.insert(Option(name: "Quality", value: session.quality, next: { Task { await session.switchQuality() } }), at: 0)
+        }
+        return VStack(alignment: .leading, spacing: 16) {
+            Text("PICTURE").font(.system(size: 16, weight: .bold)).kerning(1.6).foregroundStyle(.white.opacity(0.45))
+            HStack(spacing: 10) {
+                ForEach(opts.indices, id: \.self) { i in
+                    Button { opts[i].next() } label: { OptionLabel(name: opts[i].name, value: opts[i].value) }
+                        .buttonStyle(CardPill(on: opts[i].lit, dim: false))
+                        .focused($sheetFocus, equals: .opt(i))
+                }
+            }
+            .focusSection()
+            Text("STREAM").font(.system(size: 16, weight: .bold)).kerning(1.6).foregroundStyle(.white.opacity(0.45)).padding(.top, 6)
+            FactRow(facts: session.facts)
+        }
+    }
+
+    // MARK: timing
+
+    /// A press only stamps the time. State changes only when the controls appear or hide.
+    private func poke() {
+        dots.lastInput = Date()
+        dots.controlsOn = true
+        if !controlsShown { withAnimation(.smooth(duration: 0.25)) { controlsShown = true } }
+    }
+    private func watchHide() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(250))
+            if controlsShown, !sheetOpen, keyFocus == nil, dots.scrubPos == nil, Date().timeIntervalSince(dots.lastInput) > 3.5 {
+                withAnimation(.smooth(duration: 0.3)) { controlsShown = false }
+                dots.controlsOn = false; dots.showsEndTime = false
+            }
+        }
+    }
+    /// A confirmed scrub seeks the engine (the dots have already glided there).
+    private func watchSeek() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+            if let p = dots.pendingSeek { dots.pendingSeek = nil; await session.engine.seek(to: p) }
+        }
+    }
+
+    /// Back with the bar hidden: the dots burst up and out, then the page returns.
+    private func leave() {
+        if sheetOpen { closeSheet(); return }
+        guard !leaving else { return }
+        leaving = true
+        dots.burst()
+        withAnimation(.smooth(duration: 0.35)) { picOn = false; controlsShown = false }
+        Task { @MainActor in try? await Task.sleep(for: .milliseconds(380)); session.stop(); dismiss() }
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds.rounded(.down)))
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+struct Picks {
+    var subMs = 0, subSynced = false, audioMs = 0
+    var subSize = 0, subColour = 0, subWeight = 0, subEdge = 0, subBack = 0, subPos = 0
+    var speed = 0, ambientMode = 0
+    var ambient: Bool { ambientMode != 3 }
+    var ambientLevel: Double { [0.62, 0.85, 0.4, 0][ambientMode] }
+}
+
+enum SheetFocus: Hashable { case tab(Int), item(Int), opt(Int), chapter(Int) }
+
+/// The engine's own thumbnail of a moment, for the scrub preview and the chapter stills.
+private struct ScrubThumb: View {
+    let engine: AetherEngine
+    let seconds: Double
+    @State private var image: CGImage?
+    var body: some View {
+        ZStack {
+            Color(white: 0.08)
+            if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() }
+        }
+        .task(id: Int(seconds / 10)) { image = await engine.scrubThumbnail(atSeconds: seconds, maxWidth: 320) ?? image }
+    }
+}
+
+/// The subtitles: text cues in the chosen style, bitmap cues (PGS, VobSub) as their images.
+private struct SubtitleText: View {
+    @ObservedObject var engine: AetherEngine
+    let offset: Double
+    let size: Int, colour: Int, weight: Int, edge: Int, back: Int, position: Int
+    let lift: Double
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+            let now = engine.clock.currentTime - offset
+            let on = engine.subtitleCues.filter { $0.startTime <= now && now <= $0.endTime }
+            VStack(spacing: 6) {
+                if position == 2 { lines(on); Spacer() } else { Spacer(); lines(on) }
+            }
+            .padding(.bottom, position == 1 ? 180 + lift : 80 + lift)
+            .padding(.top, 80)
+            .frame(width: PW, height: PH)
+            .animation(.smooth(duration: 0.3), value: lift)
+        }
+    }
+    @ViewBuilder private func lines(_ on: [SubtitleCue]) -> some View {
+        ForEach(on) { c in
+            switch c.body {
+            case .text(let t): styled(t)
+            case .richText(let runs): styled(runs.map(\.text).joined())
+            case .image(let img):
+                Image(decorative: img.cgImage, scale: 1).resizable().scaledToFit()
+                    .frame(width: img.position.width * PW, height: img.position.height * PH)
+            @unknown default: EmptyView()
+            }
+        }
+    }
+    private func styled(_ t: String) -> some View {
+        let fs: CGFloat = [44, 54, 36][size]
+        let fw: Font.Weight = [.semibold, .regular, .bold][weight]
+        let fg: Color = [.white, Color(red: 1, green: 0.92, blue: 0.35), Theme.lamp][colour]
+        return Text(t).font(.system(size: fs, weight: fw)).multilineTextAlignment(.center).foregroundStyle(fg)
+            .shadow(color: .black.opacity(edge == 0 ? 0.9 : 0), radius: 4, y: 2)
+            .shadow(color: .black.opacity(edge == 1 ? 1 : 0), radius: 1)
+            .shadow(color: .black.opacity(edge == 1 ? 1 : 0), radius: 1)
+            .padding(.horizontal, back > 0 ? 18 : 0).padding(.vertical, back > 0 ? 6 : 0)
+            .background(RoundedRectangle(cornerRadius: 10).fill(.black.opacity([0, 0.5, 0.85][back])))
+            .frame(maxWidth: 1500)
     }
 }

@@ -117,6 +117,16 @@ final class TVRouter: ObservableObject {
                 }
             }
         }
+        // -play tv:<id>:<season>:<episode> or movie:<id>: straight into the player
+        if let v = value("-play") {
+            let p = v.split(separator: ":").map(String.init)
+            if p.count >= 2, let id = Int(p[1]) {
+                Task {
+                    guard let item = await self.item(kind: p[0], id: id) else { return }
+                    self.play = PlayRequest(item: item, season: p.count > 2 ? Int(p[2]) : nil, episode: p.count > 3 ? Int(p[3]) : nil)
+                }
+            }
+        }
         if let d = value("-detail") {
             let parts = d.split(separator: ":")
             if parts.count == 2, let id = Int(parts[1]) {
