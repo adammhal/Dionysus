@@ -453,7 +453,7 @@ private struct PopIn: ViewModifier {
             // one runloop later, so a view that has just appeared draws its hidden frame first
             DispatchQueue.main.async { withAnimation(.spring(response: 0.42, dampingFraction: 0.62).delay(wait)) { on = true } }
         } else {
-            withAnimation(.easeOut(duration: 0.14)) { on = false }
+            withAnimation(.smooth(duration: 0.14)) { on = false }
         }
     }
 }

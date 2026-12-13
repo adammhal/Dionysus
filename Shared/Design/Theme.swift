@@ -15,10 +15,11 @@ enum Theme {
     static let grape = Color(red: 138 / 255, green: 75 / 255, blue: 196 / 255)
     static let danger = Color(red: 1, green: 74 / 255, blue: 89 / 255)
 
-    /// Standard morph curve (ui-taste layout morph) and the softer sheet curve.
-    static let morph = Animation.timingCurve(0.4, 0, 0.1, 1, duration: 0.46)
-    static let enter = Animation.timingCurve(0.05, 0.7, 0.1, 1, duration: 0.38)
-    static let standard = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.3)
+    /// The morph, the sheet entrance and the standard move: springs tuned to the old curves' feel, so every one can
+    /// be interrupted and turns round from where it is with its speed (Adam, 2026-12-13: everything interruptible).
+    static let morph = Animation.spring(response: 0.46, dampingFraction: 0.92)
+    static let enter = Animation.spring(response: 0.38, dampingFraction: 0.86)
+    static let standard = Animation.smooth(duration: 0.3)
 }
 
 func tmdbURL(_ path: String?, _ size: String = "w780") -> URL? {

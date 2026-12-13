@@ -10,8 +10,11 @@ enum V1 {
     static let ink2 = ink.opacity(0.62)
     static let ink3 = ink.opacity(0.38)
     /// Spatial moves: a small overshoot (Material 3 Expressive "spatial"). Opacity and colour use `fade`.
-    static let spatial = Animation.timingCurve(0.34, 1.28, 0.64, 1, duration: 0.65)
-    static let fade = Animation.easeOut(duration: 0.3)
+    /// Spatial moves: a spring with a small overshoot (the feel of (.34,1.28,.64,1) over 0.65 s). Springs, never
+    /// fixed curves, so any move interrupted mid-way turns round from where it is, with its speed.
+    static let spatial = Animation.spring(response: 0.55, dampingFraction: 0.74)
+    /// Opacity and colour: a critically damped spring, no overshoot, also interruptible.
+    static let fade = Animation.smooth(duration: 0.3)
     static let margin: CGFloat = 110
     static let card = CGSize(width: 520, height: 292)
     static let gap: CGFloat = 40
@@ -71,6 +74,8 @@ struct TitleView: View {
     @State private var liftSources: SourcesModel?
     @State private var panelTask: Task<Void, Never>?
     @State private var panelFade: Double = 1
+    /// The pending focus hand-off of the page slide or the Sources panel; any new move cancels it.
+    @State private var pageTask: Task<Void, Never>?
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
 
@@ -155,7 +160,7 @@ struct TitleView: View {
             stage.focused = f; moved(f)
         }
         // Back from the seasons returns to the show; Back from the show leaves it
-        .onExitCommand(perform: lift != nil ? { closeEpisode() } : panel ? { withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : nil)
+        .onExitCommand(perform: lift != nil ? { closeEpisode() } : panel ? { pageTask?.cancel(); withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : nil)
         .onChange(of: panel) { _, open in if open { openPanel() } }
         .onChange(of: inSeasons) { _, s in if s { stage.text["meta"] = nil; stage.text["overview"] = nil } }
     }
@@ -274,11 +279,15 @@ struct TitleView: View {
 
     // MARK: focus
 
+    /// Down from the title. Interruptible: Back straight after it slides back from wherever it is, and the pending
+    /// focus hand-off is dropped so it never pulls the page down again.
     private func enterSeasons() {
         guard !inSeasons else { return }
         showSeasons = true
-        Task {
-            try? await Task.sleep(for: .milliseconds(120))
+        pageTask?.cancel()
+        pageTask = Task {
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled, showSeasons else { return }
             focus = .card(season: season, episode: spot[season] ?? 0)
         }
     }
@@ -290,10 +299,14 @@ struct TitleView: View {
         let req = model.item.isShow ? SourcesRequest(item: model.item, season: s, episode: ep) : SourcesRequest(item: model.item, season: nil, episode: nil)
         let m = panelSources?.request == req ? panelSources! : SourcesModel(request: req)
         panelSources = m
-        Task {
+        pageTask?.cancel()
+        pageTask = Task {
             try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled, panel else { return }
             focus = m.rows.isEmpty ? .all : .source(0)
             if m.rows.isEmpty { await m.load() }
+            // only if the user is still waiting on the panel's first row
+            guard !Task.isCancelled, panel else { return }
             if focus == .all, !m.rows.isEmpty { focus = .source(0) }
         }
     }
@@ -397,6 +410,7 @@ struct TitleView: View {
     private func isCard(_ f: Spot?) -> Bool { if case .card? = f { return true }; return false }
 
     private func leaveSeasons() {
+        pageTask?.cancel()
         showSeasons = false
         focus = .resume
     }

@@ -67,8 +67,8 @@ struct HouseBackdrop: View {
             }
             .frame(width: g.size.width, height: g.size.height)
         }
-        .animation(.easeInOut(duration: 0.6), value: item?.key)
-        .animation(.easeInOut(duration: 0.4), value: dim)
+        .animation(.smooth(duration: 0.6), value: item?.key)
+        .animation(.smooth(duration: 0.4), value: dim)
         .ignoresSafeArea()
     }
 }

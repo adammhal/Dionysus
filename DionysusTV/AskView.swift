@@ -34,7 +34,7 @@ final class AskModel: ObservableObject {
             withAnimation(TV.spring) { choices = [r.item] + r.alternatives; stage = .choosing }
             return
         }
-        withAnimation(.easeInOut(duration: 0.5)) { item = r.item }
+        withAnimation(.smooth(duration: 0.5)) { item = r.item }
         if r.needsSeason { full.cancel(); withAnimation(TV.spring) { stage = .needsSeason }; return }
         let req = SourcesRequest(item: r.item, season: r.season, episode: r.episode)
         request = req
@@ -54,7 +54,7 @@ final class AskModel: ObservableObject {
 extension AskModel {
     /// One of the same-name titles was picked: on to its sources (or its seasons, for a show with none named).
     func choose(_ picked: MediaItem) async {
-        withAnimation(.easeInOut(duration: 0.5)) { item = picked; choices = []; stage = .finding }
+        withAnimation(.smooth(duration: 0.5)) { item = picked; choices = []; stage = .finding }
         if picked.isShow && cmd?.season == nil && cmd?.wholeSeries != true {
             withAnimation(TV.spring) { stage = .needsSeason }
             return

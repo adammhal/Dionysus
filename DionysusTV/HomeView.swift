@@ -130,7 +130,7 @@ struct StageHeader: View {
         }
         .id(item.key)
         .transition(.opacity)
-        .animation(.easeInOut(duration: 0.45), value: item.key)
+        .animation(.smooth(duration: 0.45), value: item.key)
         .padding(.leading, TV.margin)
         .frame(height: 640, alignment: .bottomLeading)
         .focusSection()
