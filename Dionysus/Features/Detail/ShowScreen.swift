@@ -134,18 +134,34 @@ struct ShowScreen: View {
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: ShowModel(item: item)) }
 
+    /// The status bar and Dynamic Island, from the window (this view ignores the safe area).
+    static var statusInset: CGFloat {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 59
+    }
+
+    /// 0 at the middle stop, 1 tucked: the long overview and the cast follow the divider itself, so a slow drag
+    /// back up folds them away as it goes instead of the picker sliding over them.
+    private var tuckedness: CGFloat {
+        let m = ph.at(.mini), t = ph.at(.tuck)
+        return max(0, min(1, (ph.y - m) / max(1, t - m)))
+    }
+
     var body: some View {
         GeometryReader { g in
-            let safe = g.safeAreaInsets.top
+            let safe = Self.statusInset
             let showY = min(0, ph.y - ph.at(.mini))
+            let tucked = tuckedness
             ZStack(alignment: .topLeading) {
                 P.floor
                 art(width: g.size.width, height: bodyTop + 170).offset(y: showY)
+                showPane(width: g.size.width, safe: safe, tucked: tucked).offset(y: showY)
+                more(tucked).offset(y: showY + bodyTop + bodyH + 26).allowsHitTesting(tucked > 0.9)
+                // the picker pane is solid floor: it slides over the show's words, never through them
+                P.floor.frame(width: g.size.width, height: g.size.height + 60).offset(y: ph.y)
+                // one field over both panes, under all the words (it clears beneath them)
                 DotFieldView(stage: stage, spacing: 22, clearReach: 10, clearFloor: 0, reach: 34)
-                showPane(width: g.size.width, safe: safe).offset(y: showY)
                 picker(size: g.size, safe: safe)
                     .offset(y: ph.y)
-                more.offset(y: showY + bodyTop + bodyH + 26).allowsHitTesting(ph.stop == .tuck)
             }
             .coordinateSpace(name: "stage")
             .onAppear { layout(g.size) }
@@ -213,7 +229,7 @@ struct ShowScreen: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.quiet = $0 }
     }
 
-    private func showPane(width: CGFloat, safe: CGFloat) -> some View {
+    private func showPane(width: CGFloat, safe: CGFloat, tucked: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             LogoImage(item: model.item, maxWidth: 230, maxHeight: 96, alignment: .leading)
                 .padding(.bottom, 16)
@@ -222,7 +238,7 @@ struct ShowScreen: View {
                 .padding(.bottom, 10)
                 .clears("meta", stage)
             Text(model.item.underlyingMedia.overview).font(.system(size: 15)).lineSpacing(3).foregroundStyle(V12.ink2)
-                .lineLimit(ph.stop == .tuck ? 20 : 3)
+                .lineLimit(tucked > 0.55 ? 20 : 3)
                 .clears("overview", stage)
             actions.padding(.top, 18).clears("actions", stage)
         }
@@ -271,11 +287,16 @@ struct ShowScreen: View {
     }
 
     /// Tucked: the full overview above, and the Cast and Crew row.
-    private var more: some View {
+    private func more(_ tucked: CGFloat) -> some View {
+        let on = tucked > 0.7
+        return moreBody(on).opacity(Double(min(1, tucked * 1.6)))
+    }
+
+    private func moreBody(_ on: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Cast and Crew").font(.system(size: 15, weight: .bold)).foregroundStyle(V12.ink)
-                .popIn(ph.stop == .tuck, delay: 0.12)
-                .clears("cast", stage, on: ph.stop == .tuck)
+                .popIn(on, delay: 0.12)
+                .clears("cast", stage, on: on)
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(Array(model.extras.cast.prefix(20).enumerated()), id: \.element.id) { i, c in
@@ -286,7 +307,7 @@ struct ShowScreen: View {
                         }
                         .frame(width: 76)
                         // each face bounces in, left to right, once the description has opened
-                        .popIn(ph.stop == .tuck, delay: 0.18 + 0.045 * Double(min(i, 8)), dx: -14)
+                        .popIn(on, delay: 0.18 + 0.045 * Double(min(i, 8)), dx: -14)
                     }
                 }
                 .padding(.horizontal, 22)
@@ -302,7 +323,8 @@ struct ShowScreen: View {
     private func picker(size: CGSize, safe: CGFloat) -> some View {
         let open = ph.open, ease = open * open * (3 - 2 * open)
         let clear = max(0, safe - ph.y)   // at the top, the picker keeps clear of the status bar
-        let fy = 6 + (P.focusY - 6) * ease
+        let line = 24 + (P.focusY - 24) * min(1, ph.off / P.rowH)
+        let fy = 6 + (line - 6) * ease
         return ZStack(alignment: .top) {
             ZStack(alignment: .topLeading) {
                 ForEach(Array(model.seasons.enumerated()), id: \.element.id) { i, s in
@@ -312,6 +334,7 @@ struct ShowScreen: View {
             .scaleEffect(ph.zoom, anchor: UnitPoint(x: 0.5, y: P.focusY / max(1, size.height)))
             .offset(y: 34 + clear + fy)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .clipped()
             // edge to edge: the season above slides under the status bar through a fade
             .mask {
                 let fade = clear / max(1, safe) * 124
