@@ -88,6 +88,8 @@ struct TitleView: View {
                     // clipped to its own screen: the rows above the focused season sit at negative offsets and
                     // would otherwise draw over the title
                     wheel(g.size).frame(width: g.size.width, height: g.size.height, alignment: .topLeading).clipped()
+                        // out of the focus engine's reach on the title, so left and right stay on the actions
+                        .disabled(!inSeasons)
                 }
                 .offset(y: inSeasons ? -g.size.height : 0)
                 .animation(slide, value: inSeasons)
@@ -118,7 +120,7 @@ struct TitleView: View {
         // Back from the seasons returns to the show; Back from the show leaves it
         .onExitCommand(perform: panel ? { withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : nil)
         .onChange(of: panel) { _, open in if open { openPanel() } }
-        .onChange(of: inSeasons) { _, s in if s { stage.text["header"] = nil } }
+        .onChange(of: inSeasons) { _, s in if s { stage.text["meta"] = nil; stage.text["overview"] = nil } }
     }
 
     // MARK: the title
@@ -145,15 +147,16 @@ struct TitleView: View {
         VStack(alignment: .leading, spacing: 22) {
             TitleMark(item: model.item, maxWidth: 720, maxHeight: 220)
             Text(model.item.meta).font(.system(size: 26, weight: .medium)).foregroundStyle(V1.ink2)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["meta"] = $0 }
             Text(model.item.underlyingMedia.overview).font(.system(size: 26)).foregroundStyle(V1.ink2).lineLimit(3)
                 .frame(maxWidth: 900, alignment: .leading)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["overview"] = $0 }
             V1ActionRow(label: resumeLabel, tint: tint, panel: $panel, sources: panelSources,
                         play: { play(season: resumeSeason, episode: spot[resumeSeason] ?? 0) },
                         all: { if let r = panelSources?.request { router.openSources = r } },
                         focus: $focus, stage: stage)
             .padding(.top, 8)
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["header"] = $0 }
         .padding(.leading, V1.margin).padding(.bottom, 120)
         .focusSection()
         .defaultFocus($focus, .resume)
@@ -208,15 +211,13 @@ struct TitleView: View {
                     ForEach(0..<4, id: \.self) { _ in RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.05)).frame(width: V1.card.width, height: V1.card.height) }
                 }
                 ForEach(Array(eps.enumerated()), id: \.element.id) { i, ep in
-                    if i >= at - 1 && i <= at + 4 {
-                        V1EpisodeCard(episode: ep, fallback: model.item.backdropPath, focused: focus == .card(season: n, episode: i)) {
-                            play(season: n, episode: i)
-                        }
-                        .focused($focus, equals: .card(season: n, episode: i))
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[Spot.card(season: n, episode: i)] = $0 }
-                    } else {
-                        Color.clear.frame(width: V1.card.width, height: V1.card.height)
+                    // every card is built, so the row only ever slides; the art loads for the ones near focus
+                    V1EpisodeCard(episode: ep, fallback: model.item.backdropPath, focused: focus == .card(season: n, episode: i),
+                                  near: i >= at - 2 && i <= at + 5) {
+                        play(season: n, episode: i)
                     }
+                    .focused($focus, equals: .card(season: n, episode: i))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[Spot.card(season: n, episode: i)] = $0 }
                 }
             }
             .padding(.vertical, 30)
@@ -304,12 +305,15 @@ struct V1EpisodeCard: View {
     let episode: Episode
     let fallback: String?
     let focused: Bool
+    var near = true
     let action: () -> Void
+    /// Once near, the art stays, so sliding back never blanks a card.
+    @State private var seen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Button(action: action) {
-                Art(url: tmdbURL(episode.stillPath ?? fallback, "w780"))
+                Art(url: (near || seen) ? tmdbURL(episode.stillPath ?? fallback, "w780") : nil)
                     .frame(width: V1.card.width, height: V1.card.height)
                     .background(Color.white.opacity(0.05))
                     .overlay(alignment: .bottomLeading) {
@@ -322,6 +326,7 @@ struct V1EpisodeCard: View {
                     .animation(V1.spatial, value: focused)
             }
             .buttonStyle(V1CardPress())
+            .onChange(of: near, initial: true) { _, n in if n { seen = true } }
             .focusEffectDisabled()
             VStack(alignment: .leading, spacing: 6) {
                 Text(episode.name).font(.system(size: 24, weight: .semibold)).foregroundStyle(V1.ink).lineLimit(1)

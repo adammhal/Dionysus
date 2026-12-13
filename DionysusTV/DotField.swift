@@ -75,7 +75,8 @@ final class DotField {
                     let dx = max(x0 - p.x, 0, p.x - x1), dy = max(y0 - p.y, 0, p.y - y1)
                     dmin = min(dmin, sqrtf(dx * dx + dy * dy))
                 }
-                if dmin < 34 { let u = dmin / 34; b *= 1 - clearFade * (1 - u * u) }
+                // a quiet, not a hole: dots under text drop to 30%, easing back over 60 px, so no edge reads as a box
+                if dmin < 60 { let u = dmin / 60, e = u * u * (3 - 2 * u); b *= 1 - clearFade * 0.7 * (1 - e) }
             }
             if b < 0.045 { continue }
             let q = Int(min(16, (min(0.8, b * 2) * 16).rounded())), rad = CGFloat(1.1 + 1.4 * min(1, b * 2) + spd * 0.6)
