@@ -540,7 +540,8 @@ private struct SeasonRow: View {
             LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(Array(episodes.enumerated()), id: \.element.id) { i, e in
                     EpisodeCell(episode: e, fallback: fallback, season: season.number, index: i, here: here, wheel: wheel,
-                                visible: visible && abs(i - (spot ?? 0)) <= 2, stage: stage)
+                                // the episodes behind hide while the wheel turns, and so does their clearing
+                                visible: visible && abs(i - (spot ?? 0)) <= 2 && !(wheel && i < (spot ?? 0)), stage: stage)
                         .onTapGesture { tap(e) }
                         .id(i)
                 }
