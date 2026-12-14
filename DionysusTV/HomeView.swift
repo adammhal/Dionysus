@@ -322,6 +322,7 @@ struct HomeView: View {
             .ignoresSafeArea()
             .navigationDestination(for: MediaItem.self) { TitleView(item: $0) }
             .task {
+                Stall.watch()
                 await model.load()
                 // every colour resolved before it draws (spec §1.4)
                 for e in model.continueItems.prefix(8) { _ = await Accent.of(e.item); _ = await Accent.ofArt(e.item) }
