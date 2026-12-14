@@ -111,18 +111,17 @@ final class PlayDots {
         let u = max(0, time - d.delay * 0.6)
         let wd = Self.gatherW * sqrt(1 - Self.gatherZ * Self.gatherZ)
         let f = exp(-Self.gatherZ * Self.gatherW * u) * (cos(wd * u) + Self.gatherZ * Self.gatherW / wd * sin(wd * u))
-        var x = s.0 + (d.ox - s.0) * f, y = s.1 + (d.oy - s.1) * f
-        var depth = s.2
-        let b = ringBlend(time)
-        if b > 0 {
-            // a still ring (no spin), lit clockwise from the top up to the progress, with a soft edge
-            let a = d.ring
-            let rx = sphereCX + cos(a) * sphereR, ry = sphereCY + sin(a) * sphereR
-            x += (rx - x) * b; y += (ry - y) * b
-            let frac = (a + .pi / 2) / (2 * .pi)
-            let lit = min(1, max(0, (shown - frac) * 25 + 0.5))
-            depth = depth * (1 - b) + (lit * 1.6 - 0.6) * b
-        }
+        _ = s
+        // each dot springs from its place on the page straight to its place on the ring (no sphere between)
+        let a = d.ring
+        let rx = sphereCX + cos(a) * sphereR, ry = sphereCY + sin(a) * sphereR
+        let x = rx + (d.ox - rx) * f, y = ry + (d.oy - ry) * f
+        // a still ring, lit clockwise from the top up to the progress, with a soft edge; on its way it keeps the
+        // field's own soft look and takes the ring's light as it arrives
+        let frac = (a + .pi / 2) / (2 * .pi)
+        let lit = min(1, max(0, (shown - frac) * 25 + 0.5))
+        let arrived = 1 - min(1, abs(f))
+        let depth = -0.2 * (1 - arrived) + (lit * 1.6 - 0.6) * arrived
         return (x, y, depth, f)
     }
     /// 0 while it is a sphere, 1 once it is the ring: from one second in, over 0.6 s, unless it has landed.

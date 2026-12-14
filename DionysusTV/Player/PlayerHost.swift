@@ -84,6 +84,7 @@ final class PlaySession: ObservableObject {
     }
 
     func start() async {
+        Stall.watch()
         if bag.isEmpty { observe() }
         // the player's accent is the art's (resolved on the page already; here only if it was not)
         if Accent.cachedArt(request.item) == nil { dots.accent = await Accent.ofArt(request.item) }
@@ -125,7 +126,7 @@ final class PlaySession: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             log("ready: ran \(String(format: "%.1f", dots.engineTime - from)) s smoothly, \(String(format: "%.1f", dots.bufferAhead)) s ahead, after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
-            if request.startPaused { engine.pause() }
+            if request.startPaused || wantsPause { wantsPause = false; engine.pause() }
             engine.volume = vol
             dots.progress = 1
             gating = false
@@ -172,7 +173,7 @@ final class PlaySession: ObservableObject {
         engine.$state.sink { [weak self] s in
             guard let self else { return }
             if s == .playing, self.phase == .resolving, !self.gating { self.began() }
-            if s == .playing, self.wantsPause { self.wantsPause = false; self.engine.pause() }
+            if s == .playing, self.wantsPause, !self.gating { self.wantsPause = false; self.engine.pause() }
             self.dots.playing = s == .playing
             self.dots.paused = s == .paused
         }.store(in: &bag)
@@ -647,6 +648,8 @@ struct PlayerHost: View {
                     if !controlsShown && dots.scrubPos == nil { poke() } else { playPause() }
                 },
                 onMenu: {
+                    // a held run slows a step at a time (3x, 2x, 1x), then Back returns to where you were
+                    if dots.runLevel > 0 { dots.runLevel -= 1; dots.lastScrub = Date(); poke(); return true }
                     if dots.scrubPos != nil { cancelScrub(); poke(); return true }
                     leave(); return true
                 },
@@ -724,6 +727,8 @@ struct PlayerHost: View {
     private func playPause() {
         guard Date().timeIntervalSince(lastPlayPause) > 0.35 else { return }
         lastPlayPause = Date()
+        log("remote: play/pause (state \(session.engine.state), phase \(session.phase))")
+        if session.phase != .playing { session.wantsPause.toggle(); return }
         if dots.scrubPos != nil { confirmScrub(play: true) }
         else if session.engine.state == .playing { session.engine.pause() }
         else if session.engine.state == .paused { session.wantsPause = false; session.engine.play() }
@@ -1564,5 +1569,25 @@ enum RoutePicker {
         let b = find(v)
         log("route picker: button \(b == nil ? "missing" : "found")")
         b?.sendActions(for: .primaryActionTriggered)
+    }
+}
+
+
+/// Logs every main-thread stall over 250 ms: while one lasts, the remote does nothing.
+enum Stall {
+    nonisolated(unsafe) private static var started = false
+    static func watch() {
+        guard !started else { return }; started = true
+        Thread.detachNewThread {
+            while true {
+                let sent = Date(), done = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { done.signal() }
+                if done.wait(timeout: .now() + 0.25) == .timedOut {
+                    done.wait()
+                    log("stall: main thread blocked \(Int(Date().timeIntervalSince(sent) * 1000)) ms")
+                }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
     }
 }

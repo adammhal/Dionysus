@@ -76,6 +76,7 @@ final class SurfaceView: UIView, UIGestureRecognizerDelegate {
     }
     @objc private func caughtMenu() { log("remote: Back caught with focus lost"); _ = h?.onMenu() }
     @objc private func caughtPlay() { log("remote: Play/Pause caught with focus lost"); h?.onPlayPause() }
+    override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { installCatcher() } }
     override func willMove(toWindow w: UIWindow?) { if w == nil { catchers.forEach { $0.view?.removeGestureRecognizer($0) }; catchers = [] }; super.willMove(toWindow: w) }
     @objc private func onSwipeDown() { h?.onDown() }
     @objc private func onTap() { h?.onSelect() }
