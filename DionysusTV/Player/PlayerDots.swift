@@ -178,6 +178,9 @@ final class PlayDots {
             dots[idx].slotY = scrubY - lift(sx, playhead: playhead, height: 4)
         }
         landAt = at
+        // the bar takes over from the landing fully shown and with the controls up: it started at 0 and waited for
+        // the controls, so it vanished and came back a second after play began
+        dotsAlpha = 1; controlsOn = true
         // each dot lands from wherever it is then (on the sphere or on the ring)
         for i in dots.indices { let p = early(dots[i], at + dots[i].delay, swell: 1 + 0.12 * shown); dots[i].sx = p.0; dots[i].sy = p.1 }
     }
