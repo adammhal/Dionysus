@@ -46,6 +46,12 @@ final class PlaySession: ObservableObject {
     nonisolated static func stillTime(_ c: ChapterInfo) -> Double { c.startSeconds + min(30, max(5, c.durationSeconds * 0.15)) }
     /// The film's collection, for the key that lists episodes on a show.
     @Published var collection: [Movie] = []
+    /// Whether the Picture in Picture window can really open now (the key shows only then).
+    @Published var pipPossible = false
+    /// Play/Pause pressed while it was still loading or seeking: applied once it plays.
+    var wantsPause = false
+    /// The last real position (never the 0 of a torn-down engine).
+    private(set) var lastGood = 0.0
     /// The pick the player opened with: marked in the quality list.
     private(set) var recommended: String?
     private var lang = PlayLang.Facts(language: "en", imdb: nil)
@@ -91,6 +97,7 @@ final class PlaySession: ObservableObject {
         engine.clock.$currentTime.sink { [weak self] t in
             guard let self else { return }
             self.dots.engineTime = t
+            if t > 1, self.engine.state == .playing || self.engine.state == .paused { self.lastGood = t }
             // loaded ahead: the furthest end of any resident range that starts at or just past the playhead
             self.dots.bufferAhead = max(0, (self.engine.residentRanges.filter { $0.lowerBound <= t + 2 && $0.upperBound > t }.map(\.upperBound).max() ?? t) - t)
             self.sync.update(position: t, duration: self.engine.duration, playing: self.engine.state == .playing)
@@ -105,9 +112,12 @@ final class PlaySession: ObservableObject {
                 self.startAmbient()
                 self.thumbs.prime(duration: self.engine.duration, chapters: self.chapters.map(\.startSeconds), around: self.dots.engineTime)
                 PiPKeeper.shared.prepare(self)
+                self.thumbs.selfTest()
                 log("playing: native layer \(self.engine.nativePlayerLayer != nil), audio \(self.audio.count), subs \(self.subs.count)")
             }
+            if s == .playing, self.wantsPause { self.wantsPause = false; self.engine.pause() }
             self.dots.playing = s == .playing
+            self.dots.paused = s == .paused
             if s == .paused { self.sync.update(position: self.dots.engineTime, duration: self.engine.duration, playing: false, force: true) }
         }.store(in: &bag)
         engine.$isBuffering.sink { [weak self] b in self?.waiting = b }.store(in: &bag)
@@ -259,7 +269,7 @@ final class PlaySession: ObservableObject {
     private var away: (at: Double, playing: Bool, since: Date)?
     func leftApp() {
         guard phase == .playing else { return }
-        away = (dots.engineTime, engine.state == .playing || dots.playAfterSeek, Date())
+        away = (lastGood, engine.state == .playing || dots.playAfterSeek || !wantsPause && engine.state != .paused, Date())
         log("left app at \(Int(dots.engineTime)) s, state \(engine.state)")
     }
     func recover() async {
@@ -268,7 +278,8 @@ final class PlaySession: ObservableObject {
         let gone = Date().timeIntervalSince(a.since)
         log("back after \(Int(gone)) s, state \(engine.state), error \(String(describing: engine.errorInfo))")
         // a short trip with the pipeline intact: just carry on as it was
-        if gone < 20, engine.state == .playing || engine.state == .paused, engine.errorInfo == nil {
+        // the pipeline is still there and where it was: carry on as it was
+        if engine.state == .playing || engine.state == .paused, engine.errorInfo == nil, abs(dots.engineTime - a.at) < 5 {
             if a.playing { engine.play() }
             return
         }
@@ -535,6 +546,7 @@ struct PlayerHost: View {
                 .disabled(sheetOpen)
             controls
             if sheetOpen { sheet.transition(.opacity.combined(with: .offset(y: 30))) }
+            Color.clear.frame(width: 0, height: 0).onChange(of: keyFocus) { _, f in dots.barFocused = f == nil }
             if session.waiting && session.phase == .playing { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
             if case .failed = session.phase { failed }
         }
@@ -588,7 +600,10 @@ struct PlayerHost: View {
         guard Date().timeIntervalSince(lastPlayPause) > 0.35 else { return }
         lastPlayPause = Date()
         if dots.scrubPos != nil { confirmScrub(play: true) }
-        else if session.engine.state == .playing { session.engine.pause() } else { session.engine.play() }
+        else if session.engine.state == .playing { session.engine.pause() }
+        else if session.engine.state == .paused { session.wantsPause = false; session.engine.play() }
+        // still loading or seeking: the press is kept, not lost (a pause pressed then used to be swallowed)
+        else { session.wantsPause.toggle() }
         poke()
     }
     private func confirmScrub(play: Bool) {
@@ -625,8 +640,14 @@ struct PlayerHost: View {
 
     private var scrubLabels: some View {
         HStack {
-            // where you are; the preview above the head already shows where you are going
-            Text(clock(dots.shownHead))
+            // where you are; the preview above the head already shows where you are going. Paused for real: the pause
+            // mark beside it, so a pause never reads as a stall (Adam, 2026-12-13)
+            HStack(spacing: 12) {
+                if dots.paused && dots.scrubPos == nil && !session.waiting {
+                    Image(systemName: "pause.fill").font(.system(size: 24, weight: .bold)).transition(.opacity)
+                }
+                Text(clock(dots.shownHead))
+            }
             Spacer()
             // the second tap swaps time left for the clock time it will end
             Text(dots.showsEndTime && dots.scrubPos == nil
@@ -708,7 +729,7 @@ struct PlayerHost: View {
                 Button { RoutePicker.show() } label: { Label("Speaker", systemImage: "airplay.audio") }
             } label: { keyIcon("waveform") }
                 .nativeGlassKey().focused($keyFocus, equals: 2)
-            if PiPKeeper.possible(session.engine) {
+            if session.pipPossible {
                 Button { PiPKeeper.shared.start(session) } label: { keyIcon("pip.enter") }
                     .nativeGlassKey().focused($keyFocus, equals: 3)
             }
@@ -1145,6 +1166,24 @@ final class ThumbStore {
         for b in stride(from: bucket(around), through: n, by: 6) { want(b, urgent: false) }
         for b in stride(from: 0, to: bucket(around), by: 6) { want(b, urgent: false) }
     }
+    /// A self-test once per play: one picture from a fresh reader, every step logged, so the TV's own log says
+    /// where previews stop (the same link gives a picture in 2.4 s from the Mac with ffmpeg).
+    func selfTest() {
+        guard let url = streamURL else { log("selftest: no stream link"); return }
+        Task.detached(priority: .utility) {
+            let t0 = Date()
+            log("selftest: opening a reader on \(url.host() ?? "?")")
+            let x = FrameExtractor(url: url)
+            for at in [60.0, 600.0] {
+                let t1 = Date()
+                log("selftest: asking for \(Int(at)) s")
+                let o = await x.thumbnailOutcome(at: at, maxWidth: 320)
+                let how: String = { switch o { case .image(let i): "picture \(i.width)x\(i.height)"; case .yielded: "yielded"; case .unavailable: "unavailable" } }()
+                log("selftest: \(Int(at)) s -> \(how) in \(String(format: "%.2f", Date().timeIntervalSince(t1))) s (total \(String(format: "%.1f", Date().timeIntervalSince(t0))) s)")
+            }
+            await x.shutdown()
+        }
+    }
     func first(_ moments: [Double]) { for m in moments.reversed() { want(bucket(m), urgent: true) } }
     func reset() {
         let old = extractor, old2 = scrubber; Task { await old?.shutdown(); await old2?.shutdown() }
@@ -1171,6 +1210,7 @@ final class ThumbStore {
                 let b = self.urgent.removeFirst()
                 if self.urgent.count > 3 { self.background.insert(contentsOf: self.urgent.suffix(from: 3), at: 0); self.urgent = Array(self.urgent.prefix(3)) }
                 if self.scrubber == nil, let url = self.streamURL { self.scrubber = FrameExtractor(url: url) }
+                log("thumb urgent \(b * 10) s: asking")
                 let t0 = Date(), reader = self.scrubber
                 // one reader for the life of the file, never killed: the first read opens the file over the network
                 // and can take many seconds on the TV; killing it on a timeout meant it never finished opening
@@ -1318,7 +1358,7 @@ private struct SubtitleText: View {
 
 
 /// Player diagnostics, readable from the device console ("[dion]" lines).
-func log(_ s: String) { print("[dion] " + s) }
+func log(_ s: String) { fputs("[dion] " + s + "\n", stderr) }
 
 /// The system's speaker and AirPlay picker, opened from a key (tvOS has no public call to present it, so the
 /// picker's own button is pressed).

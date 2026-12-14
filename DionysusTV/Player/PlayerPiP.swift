@@ -28,27 +28,32 @@ final class PiPKeeper: NSObject, AVPictureInPictureControllerDelegate {
         c.delegate = self
         controller = c
         session = s
-        // the engine declares a long-form audio session on tvOS, which pins "possible" to false for a host-built
-        // controller (engine docs, #116). Re-declare it plainly for the window; the HDMI link is already negotiated.
-        do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .default) }
-        catch { log("pip: audio session refused: \(error.localizedDescription)") }
         // a new controller is not "possible" for a moment; startPictureInPicture before that does nothing at all
         Task { @MainActor in
             for _ in 0..<40 where !c.isPictureInPicturePossible { try? await Task.sleep(for: .milliseconds(50)) }
-            log("pip: possible \(c.isPictureInPicturePossible), starting")
+            log("pip: possible \(c.isPictureInPicturePossible)")
+            guard c.isPictureInPicturePossible else { self.session = nil; return }
             c.startPictureInPicture()
         }
     }
     /// Made ahead, once the picture is up, so the key starts the window at once.
+    /// The key shows only once the window is really possible (on tvOS the engine's long-form audio session
+    /// keeps it impossible for now, so the key stays hidden rather than doing nothing).
     func prepare(_ s: PlaySession) {
-        guard controller == nil, let layer = s.engine.nativePlayerLayer else { return }
-        controller = AVPictureInPictureController(playerLayer: layer)
-        controller?.delegate = self
+        guard let layer = s.engine.nativePlayerLayer, let c = AVPictureInPictureController(playerLayer: layer) else { s.pipPossible = false; return }
+        c.delegate = self
+        controller = c
+        possibleWatch = c.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak s] c, _ in
+            let p = c.isPictureInPicturePossible
+            Task { @MainActor in s?.pipPossible = p }
+        }
     }
+    private var possibleWatch: NSKeyValueObservation?
 
     /// The session for a screen opening on this request, if the window holds it.
     func take(_ r: PlayRequest) -> PlaySession? {
-        guard let s = session, s.request.id == r.id else { return nil }
+        // only a session really in the window; a failed start once left a dead one here, and the next Play reused it
+        guard let s = session, s.request.id == r.id, controller?.isPictureInPictureActive == true || restoring else { session = nil; return nil }
         return s
     }
     func holds(_ s: PlaySession) -> Bool { session === s && controller?.isPictureInPictureActive == true }

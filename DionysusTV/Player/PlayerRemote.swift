@@ -39,7 +39,39 @@ final class SurfaceView: UIView, UIGestureRecognizerDelegate {
         down.direction = .down
         down.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
         addGestureRecognizer(down)
+        NotificationCenter.default.addObserver(self, selector: #selector(back), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
+    /// Back in the app: focus had been lost, so Back left the app and Play/Pause did nothing. Take it back, and
+    /// until then a window-level press catcher hands Back and Play/Pause to the player.
+    @objc private func back() {
+        installCatcher()
+        for d in [0.2, 0.8] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
+                guard let self, let w = self.window, !self.isFocused else { return }
+                UIFocusSystem.focusSystem(for: w)?.requestFocusUpdate(to: self)
+                log("remote: focus back on the bar \(self.isFocused)")
+            }
+        }
+    }
+    private var catchers: [UITapGestureRecognizer] = []
+    private func installCatcher() {
+        guard catchers.isEmpty, let w = window else { return }
+        for (t, sel) in [(UIPress.PressType.menu, #selector(caughtMenu)), (.playPause, #selector(caughtPlay))] {
+            let g = UITapGestureRecognizer(target: self, action: sel)
+            g.allowedPressTypes = [NSNumber(value: t.rawValue)]
+            g.delegate = self
+            w.addGestureRecognizer(g); catchers.append(g)
+        }
+    }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
+        // only while nothing of the player holds focus; otherwise the normal path has it
+        guard catchers.contains(where: { $0 === g }) else { return true }
+        let focused = UIScreen.main.focusedView
+        return !(isFocused || (focused != nil && superview.map { focused!.isDescendant(of: $0) } == true))
+    }
+    @objc private func caughtMenu() { log("remote: Back caught with focus lost"); _ = h?.onMenu() }
+    @objc private func caughtPlay() { log("remote: Play/Pause caught with focus lost"); h?.onPlayPause() }
+    override func willMove(toWindow w: UIWindow?) { if w == nil { catchers.forEach { $0.view?.removeGestureRecognizer($0) }; catchers = [] }; super.willMove(toWindow: w) }
     @objc private func onSwipeDown() { h?.onDown() }
     @objc private func onTap() { h?.onSelect() }
     required init?(coder: NSCoder) { fatalError() }

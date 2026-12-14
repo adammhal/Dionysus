@@ -42,6 +42,10 @@ final class PlayDots {
     var engineTime = 0.0
     var playhead = 0.0
     var playing = false
+    /// Paused for real (not loading or waiting): the pause mark shows by the time.
+    var paused = false
+    /// The bar holds focus (not the keys): what is watched lights up, so you know where you are.
+    var barFocused = true
     /// Seconds loaded past the playhead (from the engine's resident ranges).
     var bufferAhead = 0.0
     var introRange: ClosedRange<Double>?
@@ -311,7 +315,19 @@ final class PlayDots {
             else if let r = introRange, r.contains(ts) { dot(&intro, x, y, 2) }
             else { dot(&rest, x, y, 2) }
         }
-        ctx.fill(played, with: .color(Accent.lit(accent)))
+        if barFocused && controlsOn && !sheetOpen {
+            // focus on the bar: the watched dots light up with a soft halo under them (Adam, 2026-12-13)
+            var halo = Path()
+            for i in 0..<slotCount {
+                let x = slotX0 + Double(i) * slotStep
+                guard x < playheadX else { break }
+                dot(&halo, x, scrubY - lift - lift(x, playhead: crest, height: bump), 6)
+            }
+            ctx.fill(halo, with: .color(Accent.lit(accent).opacity(0.16)))
+            ctx.fill(played, with: .color(.white))
+        } else {
+            ctx.fill(played, with: .color(Accent.lit(accent)))
+        }
         // buffered reads as grey, not loaded as a darker gold, so the three hold apart over a bright picture too
         ctx.fill(buffered, with: .color(.white.opacity(0.6)))
         ctx.fill(intro, with: .color(accent.opacity(0.62)))
