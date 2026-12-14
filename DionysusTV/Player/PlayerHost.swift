@@ -1007,11 +1007,12 @@ struct PlayerHost: View {
                     }
                 }
                 .id(tab)
-                .transition(.asymmetric(insertion: .move(edge: tabDir > 0 ? .trailing : .leading).combined(with: .opacity),
-                                        removal: .move(edge: tabDir > 0 ? .leading : .trailing).combined(with: .opacity)))
+                .transition(PaneSlide.transition(tabDir))
             }
             .frame(width: 1680, height: liftFor(tab) - 90, alignment: .topLeading)
-            .mask(Rectangle().padding(-60))
+            // the same sheet every time: a pane slides in from its edge and out of the other, clipped at the glass's
+            // inner edge so it never leaves the sheet (Adam, 2026-12-14); room above and below for the focus lift
+            .mask(Rectangle().padding(.horizontal, -36).padding(.vertical, -60))
         }
         // one glass surface under the tabs and their pane (Adam, 2026-12-13: it read as loose parts); it grows and
         // shrinks with each tab's height on the same spring
@@ -1714,10 +1715,10 @@ private struct EpisodesPane: View {
             ZStack(alignment: .topLeading) {
                 cards(sn)
                     .id(shown)
-                    .transition(.asymmetric(insertion: .move(edge: dir > 0 ? .trailing : .leading).combined(with: .opacity),
-                                            removal: .move(edge: dir > 0 ? .leading : .trailing).combined(with: .opacity)))
+                    .transition(PaneSlide.transition(dir))
             }
             .frame(width: 1680, alignment: .topLeading)
+            .mask(Rectangle().padding(.horizontal, -36).padding(.vertical, -60))
             .focusSection()
         }
     }
@@ -1754,9 +1755,21 @@ private struct EpisodesPane: View {
 
 
 /// The player panel's surface: native Liquid Glass, darkened so the words read over any picture.
+/// The glass sits behind the panes as its own layer: wrapped round them, every frame of a slide redrew the glass.
 private struct PanelGlass: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(tvOS 26.0, *) { content.glassEffect(.regular.tint(.black.opacity(0.38)), in: .rect(cornerRadius: 40)) }
-        else { content.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 40, style: .continuous)) }
+        if #available(tvOS 26.0, *) {
+            content.background { Color.clear.glassEffect(.regular.tint(.black.opacity(0.38)), in: .rect(cornerRadius: 40)) }
+        } else {
+            content.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 40, style: .continuous))
+        }
+    }
+}
+
+/// A short slide with a fade: the new pane comes in from the edge it is on, the old one leaves by the other.
+private enum PaneSlide {
+    static func transition(_ dir: Int) -> AnyTransition {
+        .asymmetric(insertion: .offset(x: dir > 0 ? 260 : -260).combined(with: .opacity),
+                    removal: .offset(x: dir > 0 ? -260 : 260).combined(with: .opacity))
     }
 }

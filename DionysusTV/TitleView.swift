@@ -92,6 +92,8 @@ struct TitleView: View {
     @State private var video: TitleInfo.Video?
     @State private var review: TitleInfo.Review?
     @State private var artTint = Theme.lamp
+    @State private var ratings = Ratings()
+    @State private var mine: Int?
     private var inSections: Bool { sfocus != nil }
     /// The focused section's title lands at 290, under the sticky logo.
     private var pageShift: CGFloat {
@@ -145,6 +147,14 @@ struct TitleView: View {
                 } else {
                     filmPage(g.size)
                 }
+                // v1.9 item 2: the chips leave with the title text (up 80, fade) for the wheel and the sections
+                let away = inSeasons || inSections
+                RatingChips(ratings: ratings, mine: mine)
+                    .frame(width: g.size.width - 96, alignment: .trailing)
+                    .offset(y: 64 + (away ? -80 : 0))
+                    .opacity(away ? 0 : 1)
+                    .animation(V1.spatial, value: away)
+                    .allowsHitTesting(false)
                 if let l = lift, let m = liftSources {
                     EpisodePanel(show: model.item, episode: l.episode, from: l.from, lifted: lifted, shown: shown, closing: closing,
                                  tint: tint, extras: liftExtras, sources: m,
@@ -184,7 +194,9 @@ struct TitleView: View {
         .task {
             watched = !model.item.isShow && TraktService.shared.watchedMovieIDs.contains(model.item.id)
             favourite = await TraktDiscover.shared.isFavourite(model.item)
+            mine = await TraktDiscover.shared.myRating(model.item)
         }
+        .task { ratings = await RatingsService.shared.ratings(for: model.item) }
         .task {
             await model.load()
             await checkRelease()

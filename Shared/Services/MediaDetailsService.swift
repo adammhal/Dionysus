@@ -142,6 +142,22 @@ final class TraktDiscover: ObservableObject {
         return ok
     }
 
+    /// Your Trakt ratings (1 to 10), read once.
+    private var myRatings: [String: Int]?
+    private struct Rated: Decodable { let rating: Int; let movie: Obj?; let show: Obj? }
+    func myRating(_ item: MediaItem) async -> Int? {
+        if myRatings == nil {
+            async let m = get("/sync/ratings/movies", as: [Rated].self)
+            async let sh = get("/sync/ratings/shows", as: [Rated].self)
+            let (a, b) = await (m, sh)
+            var r: [String: Int] = [:]
+            for x in a ?? [] { if let id = x.movie?.ids.tmdb { r["mv-\(id)"] = x.rating } }
+            for x in b ?? [] { if let id = x.show?.ids.tmdb { r["tv-\(id)"] = x.rating } }
+            myRatings = r
+        }
+        return myRatings?[item.key]
+    }
+
     /// Marks a movie watched or unwatched in your Trakt history.
     @discardableResult func toggleWatched(_ item: MediaItem) async -> Bool {
         let t = TraktService.shared, on = t.watchedMovieIDs.contains(item.id)
