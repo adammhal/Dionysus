@@ -48,7 +48,7 @@ final class TitleModel: ObservableObject {
 }
 
 struct TitleView: View {
-    enum Spot: Hashable { case resume, episodes, sources, trailer, source(Int), all, card(season: Int, episode: Int), dPlay, dSources, person(Int) }
+    enum Spot: Hashable { case resume, episodes, sources, trailer, source(Int), all, card(season: Int, episode: Int), dPlay, dSources, person(Int), icon(Int) }
 
     @StateObject private var model: TitleModel
     @EnvironmentObject private var router: TVRouter
@@ -82,6 +82,22 @@ struct TitleView: View {
     @State private var panelFade: Double = 1
     /// The pending focus hand-off of the page slide or the Sources panel; any new move cancels it.
     @State private var pageTask: Task<Void, Never>?
+    /// v1.9: the sections below the keys, the source Play will use, and the icon keys' state.
+    @State private var info: TitleInfo?
+    @FocusState private var sfocus: SectionSpot?
+    @State private var tops: [Int: CGFloat] = [:]
+    @State private var planned: Torrent?
+    @State private var watched = false
+    @State private var favourite = false
+    @State private var video: TitleInfo.Video?
+    @State private var review: TitleInfo.Review?
+    @State private var artTint = Theme.lamp
+    private var inSections: Bool { sfocus != nil }
+    /// The focused section's title lands at 290, under the sticky logo.
+    private var pageShift: CGFloat {
+        guard case .cell(let s, _)? = sfocus, let y = tops[s] else { return 0 }
+        return min(0, 290 - y)
+    }
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
 
@@ -108,19 +124,27 @@ struct TitleView: View {
                 art(g.size)
                     .offset(y: inSeasons ? -g.size.height : 0)
                     .animation(slide, value: inSeasons)
+                    .opacity(inSections ? 0.2 : 1)
+                    .animation(V1.fade, value: inSections)
                 DotFieldView(stage: stage, art: model.item.backdropPath ?? model.item.posterPath)
-                VStack(alignment: .leading, spacing: 0) {
-                    header.frame(height: g.size.height, alignment: .bottomLeading)
-                    // clipped to its own screen: the rows above the focused season sit at negative offsets and
-                    // would otherwise draw over the title
-                    wheel(g.size).frame(width: g.size.width, height: g.size.height, alignment: .topLeading).clipped()
-                        // out of the focus engine's reach on the title, so left and right stay on the actions
-                        .disabled(!inSeasons)
+                    .opacity(inSections ? 0 : 1)
+                    .animation(V1.fade, value: inSections)
+                if model.item.isShow {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header.frame(height: g.size.height, alignment: .topLeading)
+                        // clipped to its own screen: the rows above the focused season sit at negative offsets and
+                        // would otherwise draw over the title
+                        wheel(g.size).frame(width: g.size.width, height: g.size.height, alignment: .topLeading).clipped()
+                            // out of the focus engine's reach on the title, so left and right stay on the actions
+                            .disabled(!inSeasons)
+                    }
+                    .offset(y: inSeasons ? -g.size.height : 0)
+                    .animation(slide, value: inSeasons)
+                    // off while the detail is open; back on the moment it closes, so focus can go home to the card
+                    .disabled(lift != nil && !closing)
+                } else {
+                    filmPage(g.size)
                 }
-                .offset(y: inSeasons ? -g.size.height : 0)
-                .animation(slide, value: inSeasons)
-                // off while the detail is open; back on the moment it closes, so focus can go home to the card
-                .disabled(lift != nil && !closing)
                 if let l = lift, let m = liftSources {
                     EpisodePanel(show: model.item, episode: l.episode, from: l.from, lifted: lifted, shown: shown, closing: closing,
                                  tint: tint, extras: liftExtras, sources: m,
@@ -140,18 +164,31 @@ struct TitleView: View {
                 chosen[pickKey(req.season, req.episode)] = t
             }
         }
+        .fullScreenCover(item: $video) { v in VideoPlayerView(video: v) }
+        .overlay {
+            if let r = review {
+                ReviewPanel(review: r, tint: tint) { review = nil }
+                    .transition(.opacity)
+            }
+        }
+        .animation(V1.fade, value: review?.id)
         .task {
             // v1.7: the title's accent is its logo's colour, resolved before it is drawn (no colour change on screen)
             tint = await Accent.of(model.item)
-            _ = await Accent.ofArt(model.item)
+            artTint = await Accent.ofArt(model.item)
         }
         .task {
-            hasTrailer = await TrailerService.key(for: model.item) != nil
-            await focusTrailer()
+            let i = await TitleInfoService.shared.info(for: model.item)
+            withAnimation(V1.fade) { info = i }
+        }
+        .task {
+            watched = !model.item.isShow && TraktService.shared.watchedMovieIDs.contains(model.item.id)
+            favourite = await TraktDiscover.shared.isFavourite(model.item)
         }
         .task {
             await model.load()
             await checkRelease()
+            await planSource()
             #if DEBUG
             // -focus sources|trailer|resume: put focus on a key at launch, for simulator screenshots
             if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-focus"), i + 1 < ProcessInfo.processInfo.arguments.count {
@@ -184,7 +221,7 @@ struct TitleView: View {
             stage.focused = f; moved(f)
         }
         // Back from the seasons returns to the show; Back from the show leaves it
-        .onExitCommand(perform: lift != nil ? { closeEpisode() } : panel ? { pageTask?.cancel(); withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : nil)
+        .onExitCommand(perform: lift != nil ? { closeEpisode() } : inSections ? { focus = playable ? .resume : .sources } : panel ? { pageTask?.cancel(); withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : nil)
         .onChange(of: panel) { _, open in if open { openPanel() } }
         .onChange(of: inSeasons) { _, s in if s { stage.text["meta"] = nil; stage.text["overview"] = nil } }
     }
@@ -209,32 +246,74 @@ struct TitleView: View {
         .ignoresSafeArea()
     }
 
+    /// v1.9 top: fixed slots from the top (board r28): the logo in a 560 x 180 box, the meta line, the keys, then
+    /// three lines of overview. Nothing in it moves when the data arrives.
     private var header: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            TitleMark(item: model.item, maxWidth: 720, maxHeight: 220)
-            Text(model.item.meta).font(.system(size: 26, weight: .medium)).foregroundStyle(V1.ink2)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["meta"] = $0 }
-            Text(model.item.underlyingMedia.overview).font(.system(size: 26)).foregroundStyle(V1.ink2).lineLimit(3)
-                .frame(maxWidth: 900, alignment: .leading)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["overview"] = $0 }
-            if let note = releaseNote {
-                Text(note).font(.system(size: 26, weight: .semibold)).foregroundStyle(tint)
+        VStack(alignment: .leading, spacing: 0) {
+            TitleMark(item: model.item, maxWidth: 560, maxHeight: 180)
+                .frame(width: 560, height: 180, alignment: .bottomLeading)
+            HStack(spacing: 18) {
+                if let note = releaseNote {
+                    Text(note).font(.system(size: 24, weight: .semibold)).foregroundStyle(tint)
+                }
+                Text(metaLine).font(.system(size: 24, weight: .medium)).foregroundStyle(V1.ink2)
+                    .contentTransition(.opacity)
             }
-            V1ActionRow(label: resumeLabel, tint: tint, panel: $panel, sources: panelSources,
+            .lineLimit(1)
+            .frame(height: 36, alignment: .leading)
+            .padding(.top, 22)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["meta"] = $0 }
+            V1ActionRow(label: resumeLabel, tint: tint, art: artTint, panel: $panel, sources: panelSources,
                         playable: playable,
                         play: { play(season: resumeSeason, episode: spot[resumeSeason] ?? 0) },
                         all: { if let r = panelSources?.request { router.openSources = r } },
-                        trailer: hasTrailer ? { router.trailer = model.item } : nil,
                         openSources: { picking = sourcesFor(season: resumeSeason, index: spot[resumeSeason] ?? 0) },
-                        chosen: chosenLabel(season: resumeSeason, index: spot[resumeSeason] ?? 0),
+                        meter: meter, icons: icons,
                         focus: $focus, stage: stage)
-            .padding(.top, 8)
+            .padding(.top, 28)
+            Text(model.item.underlyingMedia.overview).font(.system(size: 24)).lineSpacing(4).foregroundStyle(V1.ink2).lineLimit(3)
+                .frame(width: 820, alignment: .topLeading)
+                .padding(.top, 30)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["overview"] = $0 }
         }
-        .padding(.leading, V1.margin).padding(.bottom, 120)
+        .padding(.leading, 120).padding(.top, 170)
         .focusSection()
-        .defaultFocus($focus, playable || !hasTrailer ? .resume : .trailer)
+        .defaultFocus($focus, playable ? .resume : .sources)
         // the seasons sit a screen below, out of the focus engine's reach: down slides them in, then focuses
         .onMoveCommand { if $0 == .down, !panel, model.item.isShow { enterSeasons() } }
+    }
+
+    /// A film's page: the top, then the sections from 760 down. Focus in a section slides the page so that section's
+    /// title sits at 290; a small logo then holds the top left and the rows fade out under it.
+    private func filmPage(_ size: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 0) {
+                header.frame(width: size.width, height: 760, alignment: .topLeading)
+                TitleSections(item: model.item, info: info, tint: tint, focus: $sfocus, stage: stage,
+                              openTitle: { router.openDetail = $0 }, playVideo: { video = $0 }, openReview: { review = $0 },
+                              onTop: { n, y in if tops[n] != y { tops[n] = y } })
+            }
+            .coordinateSpace(name: "titlepage")
+            .offset(y: pageShift)
+            .animation(slide, value: pageShift)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .mask {
+                // the sticky logo's band: clear to 205, solid by 272, only once the page has moved
+                LinearGradient(stops: [.init(color: .white.opacity(inSections ? 0 : 1), location: 0),
+                                       .init(color: .white.opacity(inSections ? 0 : 1), location: 205 / size.height),
+                                       .init(color: .white, location: 272 / size.height), .init(color: .white, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .animation(V1.fade, value: inSections)
+            }
+            TitleMark(item: model.item, maxWidth: 320, maxHeight: 64)
+                .frame(width: 320, height: 64, alignment: .leading)
+                .offset(x: 120, y: 58)
+                .opacity(inSections ? 1 : 0)
+                .animation(V1.fade, value: inSections)
+                .allowsHitTesting(false)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .clipped()
     }
 
     private func pickKey(_ s: Int?, _ e: Int?) -> String { model.item.isShow ? "\(s ?? 0)-\(e ?? 0)" : "film" }
@@ -273,11 +352,50 @@ struct TitleView: View {
 
     /// The trailer key may arrive after the release check, and a brand-new key takes a frame to be focusable.
     private func focusTrailer() async {
-        guard !playable, hasTrailer else { return }
+        // v1.9: a grey Play does not take focus; Sources does
+        guard !playable else { return }
         for wait in [60, 200] {
             try? await Task.sleep(for: .milliseconds(wait))
-            if [nil, .resume, .sources].contains(focus) { focus = .trailer }
+            if !inSections, [nil, .resume].contains(focus) { focus = .sources }
         }
+    }
+
+    /// What Play will use, for the Sources key's meter: the chosen source, else the one the picker recommends.
+    private func planSource() async {
+        try? await Task.sleep(for: .milliseconds(900))
+        let r = sourcesFor(season: resumeSeason, index: spot[resumeSeason] ?? 0)
+        let m = SourcesModel(request: r)
+        await m.load()
+        guard !Task.isCancelled else { return }
+        panelSources = m
+        withAnimation(V1.fade) { planned = m.rows.first { $0.id == m.recommendedID } ?? m.rows.first }
+    }
+    private var meter: SourceMeter? {
+        let r = sourcesFor(season: resumeSeason, index: spot[resumeSeason] ?? 0)
+        return (chosen[pickKey(r.season, r.episode)] ?? planned).map(SourceMeter.init)
+    }
+
+    /// The round keys after Sources: watched (films) and favourite. Playlist, Download and Rate come with their rooms.
+    private var icons: [IconKey] {
+        var k: [IconKey] = []
+        if !model.item.isShow {
+            k.append(IconKey(id: "watched", symbol: "checkmark.circle", on: watched) {
+                watched.toggle()
+                Task { let ok = await TraktDiscover.shared.toggleWatched(model.item); if !ok { watched.toggle() } }
+            })
+        }
+        k.append(IconKey(id: "favourite", symbol: "heart", on: favourite) {
+            favourite.toggle()
+            Task { let ok = await TraktDiscover.shared.setFavourite(model.item, on: favourite); if !ok { favourite.toggle() } }
+        })
+        return k
+    }
+
+    /// Year, rating, runtime and genres, one line.
+    private var metaLine: String {
+        guard let i = info else { return model.item.meta }
+        return [model.item.year, i.certification, i.runtime.flatMap { $0 > 0 ? TitleInfoService.duration($0) : nil },
+                i.genres.prefix(2).joined(separator: ", ")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
     }
 
     /// Until watch state syncs from the server, resume is the first episode of the first season.
@@ -591,28 +709,30 @@ struct V1EpisodeCard: View {
 struct V1ActionRow: View {
     let label: String
     let tint: Color
+    /// The art's colour: the Sources meter's lit dots (two-colour rule).
+    var art: Color = Theme.lamp
     @Binding var panel: Bool
     let sources: SourcesModel?
     var playable = true
     let play: () -> Void
     let all: () -> Void
-    var trailer: (() -> Void)? = nil
     var openSources: () -> Void = {}
-    /// The source Play will use, when one was chosen.
-    var chosen: String? = nil
+    /// What Play will use (v1.9 item 1), shown on the Sources key.
+    var meter: SourceMeter? = nil
+    var icons: [IconKey] = []
     var focus: FocusState<TitleView.Spot?>.Binding
     let stage: FieldStage
     @Namespace private var ns
 
-    /// Sleek pills (Adam, 2026-12-13: softer, not huge).
-    private let h: CGFloat = 60, r: CGFloat = 17
+    /// v1.9: 66 tall, Play 320 wide, the round keys 66.
+    private let h: CGFloat = 66, r: CGFloat = 17
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             HStack(spacing: 16) {
                 Button(action: play) {
                     Label(label, systemImage: "play.fill").font(.system(size: 24, weight: .semibold)).keyInk()
-                        .padding(.horizontal, 30).frame(height: h)
+                        .frame(width: 320, height: h)
                 }
                 .v1Key(primary: true, tint: tint, corner: r)
                 .focused(focus, equals: .resume)
@@ -621,14 +741,20 @@ struct V1ActionRow: View {
                 .opacity(playable ? 1 : 0.38)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.resume] = $0 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { resumeWidth = $0 }
-                // the Sources key's own size (the system glass adds its insets), so the trailer key never overlaps it
+                // the Sources key's own size (the system glass adds its insets), so the icon keys never overlap it
                 Color.clear.frame(width: keyWidth, height: h)
-                if let trailer {
-                    Button(action: trailer) {
-                        Image(systemName: "film").font(.system(size: 23, weight: .semibold)).keyInk().frame(width: h, height: h)
+                // the gap before the icon keys
+                Color.clear.frame(width: 12, height: h)
+                ForEach(Array(icons.enumerated()), id: \.element.id) { i, k in
+                    Button(action: k.action) {
+                        Image(systemName: k.on ? k.symbol + ".fill" : k.symbol)
+                            .font(.system(size: 30, weight: .regular))
+                            .foregroundStyle(k.on ? tint : Color.white)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: h, height: h)
                     }
-                    .v1Key(primary: false, tint: tint, corner: r)
-                    .focused(focus, equals: .trailer)
+                    .v1Key(primary: false, tint: tint, corner: h / 2)
+                    .focused(focus, equals: .icon(i))
                     .disabled(panel)
                 }
             }
@@ -640,13 +766,6 @@ struct V1ActionRow: View {
                 .animation(.spring(response: 0.3, dampingFraction: 0.75), value: focus.wrappedValue == .sources)
                 .offset(x: keyX)
         }
-        .overlay(alignment: .bottomLeading) {
-            if let chosen {
-                Text(chosen).font(.system(size: 20, weight: .medium)).foregroundStyle(V1.ink2)
-                    .offset(y: 34).transition(.opacity)
-            }
-        }
-        // the system picks the label colour, dark on a focused key
     }
 
     /// The key sits right of Resume; the open panel keeps its right edge there and grows up and to the left.
@@ -668,7 +787,17 @@ struct V1ActionRow: View {
                 .v1Glass(tint: V1.page.opacity(0.35), corner: 34, clear: false, id: "src", in: ns)
             } else {
                 Button { openSources() } label: {
-                    Image(systemName: "list.bullet").font(.system(size: 23, weight: .semibold)).keyInk().frame(width: h, height: h)
+                    HStack(spacing: 14) {
+                        Text("Sources").font(.system(size: 24, weight: .semibold))
+                        if let meter {
+                            QualityMeter(tier: meter.tier, colour: art)
+                            Text(meter.res).font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(meter.tier == 4 ? tint : Color.white)
+                        }
+                    }
+                    .keyInk()
+                    .padding(.horizontal, 28).frame(height: h)
+                    .animation(V1.fade, value: meter)
                 }
                 .v1Key(primary: false, tint: tint, corner: r, id: "src", in: ns)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keyWidth = $0 }
@@ -677,6 +806,39 @@ struct V1ActionRow: View {
             }
         }
     }
+}
+
+/// What Play will use, as the Sources key shows it: four dots lit by tier, and the resolution.
+struct SourceMeter: Equatable {
+    let tier: Int
+    let res: String
+    init(_ t: Torrent) {
+        let q = ((t.quality ?? "") + " " + t.name).lowercased()
+        if q.contains("2160") || q.contains("4k") || q.contains("uhd") { tier = 4; res = "4K" }
+        else if q.contains("1080") { tier = 3; res = "1080p" }
+        else if q.contains("720") { tier = 2; res = "720p" }
+        else { tier = 1; res = "SD" }
+    }
+}
+
+struct QualityMeter: View {
+    let tier: Int
+    let colour: Color
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<4, id: \.self) { i in
+                Circle().fill(i < tier ? Accent.lit(colour) : Color.white.opacity(0.22)).frame(width: 7, height: 7)
+            }
+        }
+    }
+}
+
+/// A round icon key (v1.9 item 1): stroked, filled in the title's colour when on.
+struct IconKey: Identifiable {
+    let id: String
+    let symbol: String
+    let on: Bool
+    let action: () -> Void
 }
 
 /// The panel's rows: the recommended source first, then the next few, then the full list.
@@ -730,7 +892,7 @@ extension View {
             // spec v1.3 / v1.7 item 13 (Adam, 2026-12-13: "more glassy"): clear Liquid Glass on the black floor, the
             // primary tinted with the logo's deep colour at full strength, 17 pt corners (14 on the phone)
             // the morph id goes on the glass itself, inside the style: on the button it grew on focus and shifted the icon
-            self.buttonStyle(ClearGlassKey(fill: primary ? Accent.key(for: tint) : nil, id: id, ns: ns))
+            self.buttonStyle(ClearGlassKey(fill: primary ? Accent.key(for: tint) : nil, corner: corner, id: id, ns: ns))
         } else {
             self.buttonStyle(V1KeyPress(solid: primary ? Accent.key(for: tint) : V1.ink))
                 .v1Glass(tint: primary ? Accent.key(for: tint).opacity(0.7) : nil, corner: corner, id: id, in: ns)

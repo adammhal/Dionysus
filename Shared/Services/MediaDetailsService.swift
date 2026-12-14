@@ -121,6 +121,27 @@ final class TraktDiscover: ObservableObject {
         return ok
     }
 
+    /// Trakt favourites (v1.9 icon key). Read once, then kept here.
+    private var favourites: Set<String>?
+    func isFavourite(_ item: MediaItem) async -> Bool {
+        if favourites == nil {
+            async let m = get("/sync/favorites/movies", as: [ListRow].self)
+            async let sh = get("/sync/favorites/shows", as: [ListRow].self)
+            let (a, b) = await (m, sh)
+            var f = Set<String>()
+            for r in a ?? [] { if let id = r.movie?.ids.tmdb { f.insert("mv-\(id)") } }
+            for r in b ?? [] { if let id = r.show?.ids.tmdb { f.insert("tv-\(id)") } }
+            favourites = f
+        }
+        return favourites?.contains(item.key) ?? false
+    }
+    @discardableResult func setFavourite(_ item: MediaItem, on: Bool) async -> Bool {
+        if on { favourites?.insert(item.key) } else { favourites?.remove(item.key) }
+        let ok = await post(on ? "/sync/favorites" : "/sync/favorites/remove", payload(item))
+        if !ok { if on { favourites?.remove(item.key) } else { favourites?.insert(item.key) } }
+        return ok
+    }
+
     /// Marks a movie watched or unwatched in your Trakt history.
     @discardableResult func toggleWatched(_ item: MediaItem) async -> Bool {
         let t = TraktService.shared, on = t.watchedMovieIDs.contains(item.id)

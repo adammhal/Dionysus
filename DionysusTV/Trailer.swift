@@ -102,7 +102,7 @@ struct TrailerView: View {
     }
 }
 
-private struct SystemPlayer: UIViewControllerRepresentable {
+struct SystemPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let c = AVPlayerViewController(); c.player = player; return c
