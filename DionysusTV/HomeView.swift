@@ -1,6 +1,10 @@
 import SwiftUI
 
-/// One Continue Watching entry: a title, and where to pick it up.
+// Home, rebuilt to the consolidated spec (outputs/plans/dionysus/2026-12-13-dionysus-home-spec.md, board r28-title-v2).
+// Phase 1: the hero and the rows. Navigation (the endless loop, the sidebar, the glass hold menu), the Home dots and
+// the Form opening follow in later phases.
+
+/// One Continue Watching or New Episodes entry: a title, and where to pick it up.
 struct ContinueEntry: Identifiable {
     let id: String
     let item: MediaItem
@@ -8,6 +12,7 @@ struct ContinueEntry: Identifiable {
     let episode: Int?
     let progress: Double
     let minutesLeft: Int?
+    var episodeName: String? = nil
     var isEpisode: Bool { season != nil && episode != nil }
     var episodeLine: String? {
         guard let s = season, let e = episode else { return nil }
@@ -21,9 +26,20 @@ struct HomeRow: Identifiable {
     let title: String
     let shape: Shape
     let items: [MediaItem]
+    /// Landscape rows (Continue Watching, New Episodes) carry their episodes.
+    var entries: [ContinueEntry] = []
+    /// The Collections row: one card per collection.
+    var collections: [HomeCollection] = []
 }
 
-/// Decoded from GET /api/v1/sync/continue. The server list is empty today, so Trakt is the fallback.
+struct HomeCollection: Identifiable {
+    let id: Int
+    let name: String
+    let poster: String?
+    let films: [MediaItem]
+}
+
+/// Decoded from GET /api/v1/sync/continue.
 private struct SyncContinueResponse: Decodable {
     struct Item: Decodable {
         let tmdb_id: Int
@@ -44,70 +60,96 @@ final class HomeModel: ObservableObject {
     @Published var loaded = false
 
     private static let syncURL = URL(string: "https://dionysus-server-py-production.up.railway.app/api/v1/sync/continue?limit=20")!
+    private static let collectionNames = ["The Dark Knight Collection", "Dune Collection", "Star Wars Collection", "The Lord of the Rings Collection",
+                                          "Jurassic Park Collection", "Spider-Man (Avengers) Collection", "John Wick Collection", "Mission: Impossible Collection"]
 
-    /// Fixed franchise names for collection rows. Each resolves to the first TMDB collection hit.
-    private static let collectionNames = ["Star Wars Collection", "The Dark Knight Collection", "Jurassic Park Collection"]
-
-    /// Themed rows. Three are chosen per day, so the set rotates daily.
+    /// Themed rows: moods and angles. Nine a day, rotating daily (spec §3.9).
     private static let themes: [(String, String)] = [
         ("Late-Night Thrillers", "with_genres=53&sort_by=vote_average.desc&vote_count.gte=500"),
-        ("Heists", "with_genres=80&sort_by=popularity.desc&vote_count.gte=300"),
+        ("Heists", "with_keywords=10051&sort_by=popularity.desc&vote_count.gte=200"),
         ("Under 100 Minutes", "with_runtime.lte=100&sort_by=popularity.desc&vote_count.gte=200"),
         ("Hidden Gems", "sort_by=vote_average.desc&vote_count.gte=300&vote_count.lte=2000"),
-        ("Binge It in a Weekend", "with_genres=18&sort_by=popularity.desc&vote_count.gte=200"),
+        ("Mind-Benders", "with_genres=878&sort_by=vote_average.desc&vote_count.gte=800"),
         ("'90s Classics", "primary_release_date.gte=1990-01-01&primary_release_date.lte=1999-12-31&vote_average.gte=7&sort_by=popularity.desc"),
+        ("Feel-Good Comedies", "with_genres=35&sort_by=popularity.desc&vote_count.gte=500&vote_average.gte=6.8"),
+        ("Animated Worlds", "with_genres=16&sort_by=vote_average.desc&vote_count.gte=1000"),
+        ("Edge-of-Your-Seat Action", "with_genres=28&sort_by=popularity.desc&vote_count.gte=800"),
+        ("True Stories", "with_genres=36&sort_by=popularity.desc&vote_count.gte=300"),
+        ("Slow-Burn Horror", "with_genres=27&sort_by=vote_average.desc&vote_count.gte=600"),
+        ("Big-Screen Epics", "with_runtime.gte=150&sort_by=vote_average.desc&vote_count.gte=1500"),
     ]
 
     func load() async {
         let api = APIService.shared
         async let trendingMovies = try? api.fetchMovies(from: "/trending/movie/week")
-        async let trendingShows = try? api.fetchTVShows(from: "/trending/tv/week")
-        async let popularShows = try? api.fetchTVShows(from: "/tv/popular")
+        async let trakt: Void = TraktDiscover.shared.refresh()
+        async let cw = loadContinue()
         let tm = await trendingMovies ?? []
-        let ts = await trendingShows ?? []
-        let ps = await popularShows ?? []
+        _ = await trakt
+        let cont = await cw
+        continueItems = cont
 
-        var out: [HomeRow] = []
-        out.append(HomeRow(id: "top10", title: "Top 10 today", shape: .top10, items: tm.prefix(10).map(MediaItem.movie)))
-        out.append(HomeRow(id: "tm", title: "Trending movies", shape: .portrait, items: tm.map(MediaItem.movie)))
-        out.append(HomeRow(id: "ts", title: "Trending shows", shape: .portrait, items: ts.map(MediaItem.tvShow)))
-
-        // Collections: first hit per franchise name.
-        for name in Self.collectionNames {
-            guard let hit = try? await api.searchCollections(name).first,
-                  let detail = try? await api.fetchCollection(id: hit.id) else { continue }
-            out.append(HomeRow(id: "col-\(hit.id)", title: detail.name, shape: .collection, items: detail.parts.prefix(3).map(MediaItem.movie)))
-        }
-
-        // Themed rows, rotating daily.
         let day = Int(Date().timeIntervalSince1970 / 86_400)
-        for offset in 0..<3 {
-            let (title, query) = Self.themes[(day + offset * 2) % Self.themes.count]
-            if let movies = try? await api.discoverMovies(query) {
-                out.append(HomeRow(id: "theme-\(title)", title: title, shape: .portrait, items: movies.map(MediaItem.movie)))
+        var themed: [HomeRow] = []
+        for offset in 0..<9 {
+            let (title, query) = Self.themes[(day + offset) % Self.themes.count]
+            if let movies = try? await api.discoverMovies(query), !movies.isEmpty {
+                themed.append(HomeRow(id: "theme-\(title)", title: title, shape: .portrait, items: movies.map(MediaItem.movie)))
             }
         }
-
-        // Because You Watched, from Trakt movie history.
+        // Because You Watched, from Trakt movie history, as one of the themed rows
         let history = await TraktService.shared.fetchHistory("movies", limit: 30)
         var seenIDs = Set<Int>()
         let watchedMovieIDs = history.compactMap { $0.movie?.ids.tmdb }.filter { seenIDs.insert($0).inserted }
         if let seed = watchedMovieIDs.first, let seedTitle = history.first(where: { $0.movie?.ids.tmdb == seed })?.movie?.title,
-           let recs = try? await api.recommendations(movieID: seed) {
-            out.append(HomeRow(id: "because", title: "Because You Watched \(seedTitle)", shape: .portrait, items: recs.prefix(20).map(MediaItem.movie)))
+           let recs = try? await api.recommendations(movieID: seed), !recs.isEmpty {
+            themed.insert(HomeRow(id: "because", title: "Because You Watched \(seedTitle)", shape: .portrait, items: recs.prefix(20).map(MediaItem.movie)), at: min(1, themed.count))
         }
 
-        // Watch Again: movies Adam has already watched, most recent first.
+        var cols: [HomeCollection] = []
+        for name in Self.collectionNames {
+            guard let hit = try? await api.searchCollections(name).first, let d = try? await api.fetchCollection(id: hit.id), d.parts.count > 1 else { continue }
+            let films = d.parts.sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }.map(MediaItem.movie)
+            cols.append(HomeCollection(id: d.id, name: d.name, poster: d.poster_path, films: films))
+        }
+
         var again: [MediaItem] = []
-        for id in watchedMovieIDs.prefix(12) {
-            if let m = try? await api.fetchMovie(id: id) { again.append(.movie(m)) }
-        }
-        if !again.isEmpty { out.append(HomeRow(id: "again", title: "Watch Again", shape: .portrait, items: again)) }
+        for id in watchedMovieIDs.prefix(14) { if let m = try? await api.fetchMovie(id: id) { again.append(.movie(m)) } }
 
+        // spec §3.9: Continue Watching, New Episodes, Top 10, For You, three themed, Watchlist, three themed,
+        // Collections, three themed, Watch Again
+        var out: [HomeRow] = []
+        if !cont.isEmpty { out.append(HomeRow(id: "continue", title: "Continue Watching", shape: .landscape, items: cont.map(\.item), entries: cont)) }
+        let fresh = await newEpisodes()
+        if !fresh.isEmpty { out.append(HomeRow(id: "new", title: "New Episodes", shape: .landscape, items: fresh.map(\.item), entries: fresh)) }
+        if !tm.isEmpty { out.append(HomeRow(id: "top10", title: "Top 10 This Week", shape: .top10, items: tm.prefix(10).map(MediaItem.movie))) }
+        let forYou = TraktDiscover.shared.recommended
+        if !forYou.isEmpty { out.append(HomeRow(id: "foryou", title: "For You", shape: .portrait, items: forYou)) }
+        out += themed.prefix(3)
+        let wl = TraktDiscover.shared.watchlist
+        if !wl.isEmpty { out.append(HomeRow(id: "watchlist", title: "Watchlist", shape: .portrait, items: wl)) }
+        out += themed.dropFirst(3).prefix(3)
+        if !cols.isEmpty { out.append(HomeRow(id: "collections", title: "Collections", shape: .collection, items: cols.compactMap(\.films.first), collections: cols)) }
+        out += themed.dropFirst(6).prefix(3)
+        if !again.isEmpty { out.append(HomeRow(id: "again", title: "Watch Again", shape: .portrait, items: again)) }
+        out += themed.dropFirst(9)
         rows = out
-        continueItems = await loadContinue()
         error = nil
         loaded = true
+    }
+
+    /// New Episodes (spec §3.6): only shows Adam is watching, whose latest aired episode is recent and unwatched.
+    private func newEpisodes() async -> [ContinueEntry] {
+        var out: [ContinueEntry] = []
+        let cutoff = Date().addingTimeInterval(-21 * 86_400)
+        for u in TraktDiscover.shared.upNext {
+            guard let air = try? await APIService.shared.fetchShowAiring(id: u.show.id), let last = air.last_episode_to_air,
+                  let d = ReleaseStatus.day(last.air_date), d >= cutoff, d <= Date(),
+                  (u.season, u.number) <= (last.season_number, last.episode_number) else { continue }
+            out.append(ContinueEntry(id: "new-\(u.show.key)-\(u.season)-\(u.number)", item: u.show, season: u.season, episode: u.number,
+                                     progress: 0, minutesLeft: nil, episodeName: u.title))
+        }
+        return out
     }
 
     /// Server first. If it is empty or fails, Trakt shows give the next episode after the last one watched.
@@ -129,28 +171,28 @@ final class HomeModel: ObservableObject {
                     }
                     guard let item else { continue }
                     let pos = entry.position_s ?? 0, dur = entry.duration_s ?? 0
+                    var name: String?
+                    if let s = entry.season, let e = entry.episode {
+                        name = (try? await APIService.shared.fetchSeasonDetails(tvShowId: entry.tmdb_id, seasonNumber: s))?.episodes.first { $0.episodeNumber == e }?.name
+                    }
                     out.append(ContinueEntry(id: item.key + "-\(entry.season ?? 0)-\(entry.episode ?? 0)", item: item,
                                              season: entry.season, episode: entry.episode,
                                              progress: dur > 0 ? min(1, pos / dur) : 0,
-                                             minutesLeft: dur > pos ? Int((dur - pos) / 60) : nil))
+                                             minutesLeft: dur > pos ? Int((dur - pos) / 60) : nil, episodeName: name))
                 }
             }
         }
         if !out.isEmpty { return out }
-
-        // Trakt fallback: the episode after the latest watched one, per show.
-        let shows = await TraktService.shared.fetchHistory("shows", limit: 40)
-        var seen = Set<Int>()
-        for entry in shows {
-            guard let show = entry.show, let tmdb = show.ids.tmdb, let ep = entry.episode, seen.insert(tmdb).inserted else { continue }
-            guard let tv = try? await APIService.shared.fetchTVShow(id: tmdb) else { continue }
-            out.append(ContinueEntry(id: "tv-\(tmdb)-\(ep.season)-\(ep.number + 1)", item: .tvShow(tv),
-                                     season: ep.season, episode: ep.number + 1, progress: 0, minutesLeft: nil))
-            if out.count >= 8 { break }
+        // Trakt fallback: up next per show
+        for u in TraktDiscover.shared.upNext.prefix(8) {
+            out.append(ContinueEntry(id: "tv-\(u.show.id)-\(u.season)-\(u.number)", item: u.show, season: u.season, episode: u.number,
+                                     progress: 0, minutesLeft: nil, episodeName: u.title))
         }
         return out
     }
 }
+
+// MARK: - Home
 
 struct HomeView: View {
     enum Filter { case all, movies, shows }
@@ -160,56 +202,72 @@ struct HomeView: View {
     @ObservedObject private var hidden = HiddenTitles.shared
     @EnvironmentObject private var router: TVRouter
     @State private var path = NavigationPath()
+    /// 0 at the top; 1 once the rows have scrolled up past Continue Watching (the hero lifts away).
     @State private var depth: Double = 0
     @State private var scroll = ScrollPosition()
-
-    private var hiddenKeys: Set<String> { hidden.keys }
+    /// The hero follows the focused Continue Watching card (spec §2.1).
+    @State private var heroID: String?
+    @State private var currentRow: String?
 
     private func visible(_ item: MediaItem) -> Bool {
-        if hiddenKeys.contains(item.key) { return false }
+        if hidden.keys.contains(item.key) { return false }
         switch filter {
         case .all: return true
         case .movies: return !item.isShow
         case .shows: return item.isShow
         }
     }
-
-    private var continueItems: [ContinueEntry] { model.continueItems.filter { visible($0.item) } }
     private var rows: [HomeRow] {
         model.rows.compactMap { row in
-            let items = row.items.filter(visible)
-            return items.isEmpty ? nil : HomeRow(id: row.id, title: row.title, shape: row.shape, items: items)
+            var r = row
+            r = HomeRow(id: row.id, title: row.title, shape: row.shape, items: row.items.filter(visible),
+                        entries: row.entries.filter { visible($0.item) },
+                        collections: filter == .shows ? [] : row.collections)
+            let empty = r.shape == .collection ? r.collections.isEmpty : r.shape == .landscape ? r.entries.isEmpty : r.items.isEmpty
+            return empty ? nil : r
         }
     }
-
-    /// The hero is the next episode of the focused Continue Watching item, else the top title.
-    private var heroEntry: ContinueEntry? { continueItems.first }
-    private var heroItem: MediaItem? { heroEntry?.item ?? rows.first(where: { $0.shape == .top10 })?.items.first }
+    private var continueEntries: [ContinueEntry] { model.continueItems.filter { visible($0.item) } }
+    private var heroEntry: ContinueEntry? { continueEntries.first { $0.id == heroID } ?? continueEntries.first }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ZStack {
-                HouseBackdrop(item: heroItem, dim: depth)
+            ZStack(alignment: .topLeading) {
+                V1.page.ignoresSafeArea()
+                if let e = heroEntry {
+                    HeroBackdrop(item: e.item)
+                        .opacity(1 - depth)
+                }
                 ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 46) {
-                        if let item = heroItem { HomeHero(item: item, entry: heroEntry) }
-                        if !continueItems.isEmpty {
-                            ContinueRow(entries: continueItems)
+                    VStack(alignment: .leading, spacing: 0) {
+                        // the hero's fixed slots (spec §2.3): the keys are the only focusable part
+                        HeroBlock(entry: heroEntry)
+                            .frame(height: 690, alignment: .topLeading)
+                            .opacity(1 - depth)
+                            .offset(y: -80 * depth)
+                            .blur(radius: 4 * depth)
+                        VStack(alignment: .leading, spacing: 46) {
+                            ForEach(rows) { row in
+                                HomeShelf(row: row, current: currentRow == row.id,
+                                          onFocusEntry: { e in if row.id == "continue" { heroID = e.id } ; currentRow = row.id },
+                                          onFocusRow: { currentRow = row.id })
+                            }
                         }
-                        if let error = model.error { ErrorBanner(error: error) }
-                        ForEach(rows) { row in
-                            HomeRowView(row: row)
-                        }
+                        .padding(.bottom, 120)
                     }
-                    .padding(.bottom, 90)
                 }
                 .scrollClipDisabled()
                 .scrollPosition($scroll)
-                .onScrollGeometryChange(for: Double.self) { min(1, max(0, ($0.contentOffset.y + $0.contentInsets.top) / 700)) } action: { _, v in depth = v }
+                .onScrollGeometryChange(for: Double.self) { min(1, max(0, ($0.contentOffset.y + $0.contentInsets.top - 180) / 260)) } action: { _, v in
+                    withAnimation(.smooth(duration: 0.3)) { depth = v }
+                }
             }
+            .ignoresSafeArea()
             .navigationDestination(for: MediaItem.self) { TitleView(item: $0) }
             .task {
                 await model.load()
+                // every colour resolved before it draws (spec §1.4)
+                for e in model.continueItems.prefix(8) { _ = await Accent.of(e.item); _ = await Accent.ofArt(e.item) }
                 #if DEBUG
                 if let y = router.homeScrollY { scroll.scrollTo(y: y) }
                 #endif
@@ -223,220 +281,377 @@ struct HomeView: View {
     }
 }
 
-/// Title, episode line, two lines of overview, progress and the primary key. Fixed slots.
-struct HomeHero: View {
+// MARK: - The hero (spec §2)
+
+/// The backdrop at the right, 1560 x 880, under two fades; it crossfades 220 ms after the words.
+private struct HeroBackdrop: View {
     let item: MediaItem
+    @State private var shown: MediaItem?
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            if let s = shown {
+                Art(url: tmdbURL(s.backdropPath ?? s.posterPath, "original"))
+                    .frame(width: 1560, height: 880).clipped()
+                    .id(s.key)
+                    .transition(.opacity)
+            }
+            LinearGradient(stops: [.init(color: V1.page, location: 0), .init(color: V1.page.opacity(0.86), location: 0.24),
+                                   .init(color: V1.page.opacity(0.25), location: 0.58), .init(color: V1.page.opacity(0), location: 1)],
+                           startPoint: .leading, endPoint: .trailing)
+                .frame(width: 1560, height: 880)
+            LinearGradient(stops: [.init(color: V1.page, location: 0), .init(color: V1.page.opacity(0.75), location: 0.22),
+                                   .init(color: V1.page.opacity(0), location: 0.55)],
+                           startPoint: .bottom, endPoint: .top)
+                .frame(width: 1560, height: 880)
+        }
+        .frame(width: 1920, height: 1080, alignment: .topTrailing)
+        .allowsHitTesting(false)
+        .task(id: item.key) {
+            if shown == nil { shown = item; return }
+            try? await Task.sleep(for: .milliseconds(220))
+            withAnimation(.easeInOut(duration: 0.6)) { shown = item }
+        }
+    }
+}
+
+/// Logo, episode line, progress and two keys, each in a fixed slot: changing show moves nothing.
+private struct HeroBlock: View {
     let entry: ContinueEntry?
     @EnvironmentObject private var router: TVRouter
     @State private var tint = Theme.lamp
     @State private var dot = Theme.lamp
-    /// v1.6: no playable release means no Play.
-    @State private var playable = true
+    @State private var genres: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 0)
-            TitleMark(item: item, maxWidth: 560, maxHeight: 180)
-                .frame(width: 560, height: 180, alignment: .bottomLeading)
-                .padding(.bottom, 26)
-            if let line = entry?.episodeLine {
-                HStack(spacing: 10) {
-                    Circle().fill(dot).frame(width: 9, height: 9)
-                    Text("\(line)  \(entry?.item.title ?? "")").font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.ink)
+            // logo slot, 560 x 180, bottom-aligned
+            ZStack(alignment: .bottomLeading) {
+                if let e = entry { HeroLogo(item: e.item).id(e.item.key).transition(.opacity) }
+            }
+            .frame(width: 560, height: 180, alignment: .bottomLeading)
+            .padding(.bottom, 26)
+            // episode line, 36 tall
+            ZStack(alignment: .leading) {
+                if let e = entry {
+                    HStack(spacing: 12) {
+                        if let line = e.episodeLine {
+                            Text(line).foregroundStyle(tint)
+                            if let n = e.episodeName { Text(n).foregroundStyle(V1.ink) }
+                        } else {
+                            Text(e.item.year).foregroundStyle(tint)
+                            Text(genres.prefix(2).joined(separator: " · ")).foregroundStyle(V1.ink2)
+                        }
+                    }
+                    .font(.system(size: 26, weight: .semibold)).lineLimit(1)
+                    .id(e.id).transition(.opacity)
                 }
             }
-            Text(item.underlyingMedia.overview).font(.system(size: 22)).foregroundStyle(Theme.ink2)
-                .lineLimit(2).frame(width: 760, alignment: .leading).padding(.top, 12)
-            if let entry, entry.progress > 0 {
-                HStack(spacing: 20) {
-                    Capsule().fill(dot.opacity(0.45)).frame(width: 300, height: 6)
-                        .overlay(alignment: .leading) { Capsule().fill(Accent.lit(dot)).frame(width: 300 * entry.progress, height: 6) }
-                    if let m = entry.minutesLeft {
-                        Text("\(m) min left").font(.system(size: 20)).foregroundStyle(Theme.ink3)
+            .frame(width: 760, height: 36, alignment: .leading)
+            // progress
+            HStack(spacing: 22) {
+                DotBar(progress: entry?.progress ?? 0, art: dot, width: 300)
+                    .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.56), value: entry?.progress ?? 0)
+                ZStack(alignment: .leading) {
+                    if let e = entry, let m = e.minutesLeft {
+                        Text("\(m) min left").font(.system(size: 20, weight: .semibold)).foregroundStyle(V1.ink2)
+                            .id(e.id).transition(.opacity)
                     }
                 }
-                .padding(.top, 18)
+                .frame(width: 200, alignment: .leading)
             }
+            .frame(height: 20)
+            .padding(.top, 16)
+            .opacity(entry == nil ? 0 : 1)
+            // keys, fixed slots (R28 will change the title page keys; these stay in their slots for the hand-off)
             HStack(spacing: 16) {
-                Button {
-                    if let entry, entry.isEpisode {
-                        router.play = PlayRequest(item: entry.item, season: entry.season, episode: entry.episode)
-                    } else if item.isShow {
-                        router.openDetail = item
-                    } else {
-                        router.play = PlayRequest(item: item, season: nil, episode: nil)
-                    }
-                } label: {
-                    Label(entry?.isEpisode == true || !item.isShow ? "Play" : "Episodes", systemImage: "play.fill")
-                        .font(.system(size: 24, weight: .semibold)).keyInk().lineLimit(1).fixedSize()
-                        .frame(width: 170, height: 60)
+                Button { resume() } label: {
+                    Label("Resume", systemImage: "play.fill").font(.system(size: 25, weight: .semibold)).keyInk()
+                        .frame(width: 200, height: 66)
                 }
-                .v1Key(primary: true, tint: tint, corner: 17)
-                .disabled(!playable).opacity(playable ? 1 : 0.38)
-                Button { router.openDetail = item } label: {
-                    Text("Details").font(.system(size: 24, weight: .semibold)).keyInk().frame(width: 140, height: 60)
+                .v1Key(primary: true, tint: tint, corner: 18)
+                Button { if let e = entry { router.openDetail = e.item } } label: {
+                    Text(entry?.isEpisode == true ? "Episodes" : "Details").font(.system(size: 25, weight: .semibold)).keyInk()
+                        .frame(width: 200, height: 66)
                 }
-                .v1Key(primary: false, tint: tint, corner: 17)
+                .v1Key(primary: false, tint: tint, corner: 18)
             }
-            .padding(.top, 30)
+            .padding(.top, 28)
+            .opacity(entry == nil ? 0 : 1)
+            .disabled(entry == nil)
         }
-        .frame(width: 760, height: 590, alignment: .bottomLeading)
-        .padding(.leading, 120)
-        .padding(.top, 170)
-        .frame(height: 760, alignment: .topLeading)
-        .id(item.key)
-        .transition(.opacity)
-        .animation(.spring(duration: 0.55, bounce: 0.2), value: item.key)
+        .animation(.easeInOut(duration: 0.22), value: entry?.id)
+        .padding(.leading, 120).padding(.top, 170)
+        .frame(width: 1920, alignment: .topLeading)
+        .focusSection()
+        .task(id: entry?.id) {
+            guard let e = entry else { return }
+            tint = await Accent.of(e.item)
+            dot = await Accent.ofArt(e.item)
+            if !e.isEpisode { genres = await MediaDetailsService.shared.extras(for: e.item).genres }
+        }
+    }
+
+    private func resume() {
+        guard let e = entry else { return }
+        router.play(PlayRequest(item: e.item, season: e.season, episode: e.episode), from: nil)
+    }
+}
+
+/// Every logo gets the same visual area (spec §2.3): w = √(62000 · aspect), at most 180 tall and 560 wide.
+/// A logo that fails shows the title as text, so the slot is never empty.
+private struct HeroLogo: View {
+    let item: MediaItem
+    @State private var image: UIImage?
+    @State private var failed = false
+    var body: some View {
+        Group {
+            if let image {
+                let a = image.size.width / max(1, image.size.height)
+                let w0 = sqrt(62000 * a), h0 = w0 / a
+                let (w, h): (CGFloat, CGFloat) = h0 > 180 ? (180 * a, 180) : (w0, h0)
+                let (fw, fh) = w > 560 ? (560, 560 / a) : (w, h)
+                Image(uiImage: image).resizable().frame(width: fw, height: fh)
+            } else if failed {
+                Text(item.title).font(.system(size: 64, weight: .heavy)).foregroundStyle(V1.ink).lineLimit(2).minimumScaleFactor(0.6)
+            }
+        }
         .task(id: item.key) {
-            tint = await Accent.of(item)
-            dot = await Accent.ofArt(item)
-            if entry?.isEpisode != true, !item.isShow {
-                let r = await ReleaseStatus.of(item)
-                if case .coming = r { playable = false } else { playable = r != .theatres }
-            } else { playable = true }
+            guard let p = await MediaDetailsService.shared.extras(for: item).logoPath, let url = tmdbURL(p, "w500") else { failed = true; return }
+            if let hit = ArtMemo.cache.object(forKey: url as NSURL) { image = hit; return }
+            if let (d, _) = try? await URLSession.shared.data(from: url), let i = UIImage(data: d) { ArtMemo.cache.setObject(i, forKey: url as NSURL); image = i } else { failed = true }
         }
     }
 }
 
-/// Continue Watching: landscape cards, no time-left label (the hero keeps it).
-struct ContinueRow: View {
-    let entries: [ContinueEntry]
+/// A bar of dots: watched white mixed 25% toward the art's colour, unwatched the art's colour at .45. Animatable,
+/// so a new show's progress glides along it, its head lifted a little while it moves.
+struct DotBar: View, Animatable {
+    var progress: Double
+    let art: Color
+    let width: CGFloat
+    var step: CGFloat = 10
+    var animatableData: Double { get { progress } set { progress = newValue } }
+    var body: some View {
+        Canvas { ctx, size in
+            let n = max(2, Int(width / step))
+            var lit = Path(), rest = Path()
+            let head = progress * Double(n - 1)
+            for i in 0..<n {
+                let x = CGFloat(i) * (width - 4) / CGFloat(n - 1) + 2
+                let d = Double(i) - head, hump = max(0, 1 - abs(d) / 2.2) * 2.2
+                let r: CGFloat = Double(i) <= head ? 2.3 : 1.8
+                let p = Path(ellipseIn: CGRect(x: x - r, y: size.height / 2 - r - CGFloat(hump), width: 2 * r, height: 2 * r))
+                if Double(i) <= head { lit.addPath(p) } else { rest.addPath(p) }
+            }
+            ctx.fill(rest, with: .color(art.opacity(0.45)))
+            ctx.fill(lit, with: .color(Accent.lit(art)))
+        }
+        .frame(width: width, height: 12)
+    }
+}
+
+// MARK: - Rows (spec §3)
+
+private struct HomeShelf: View {
+    let row: HomeRow
+    let current: Bool
+    let onFocusEntry: (ContinueEntry) -> Void
+    let onFocusRow: () -> Void
     @EnvironmentObject private var router: TVRouter
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            ShelfTitle(text: "Continue Watching")
+            Text(row.title).font(.system(size: 28, weight: .bold)).foregroundStyle(current ? V1.ink : V1.ink2)
+                .padding(.leading, 120)
+                .animation(.easeOut(duration: 0.25), value: current)
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 30) {
-                    ForEach(entries) { entry in
-                        Button {
-                            if entry.isEpisode {
-                                router.play = PlayRequest(item: entry.item, season: entry.season, episode: entry.episode)
-                            } else {
-                                router.openDetail = entry.item
-                            }
-                        } label: {
-                            LandscapeCard(item: entry.item, subtitle: entry.episodeLine, progress: entry.progress)
+                LazyHStack(alignment: .top, spacing: row.shape == .top10 ? 0 : 30) {
+                    switch row.shape {
+                    case .landscape:
+                        ForEach(row.entries) { e in
+                            Button { open(e) } label: { LandscapeCard(entry: e, isNew: row.id == "new") }
+                                .buttonStyle(HomeCard(radius: 16) { if $0 { onFocusEntry(e) } })
+                                .contextMenu { TitleMenu(item: e.item) }
                         }
-                        .buttonStyle(LitCardStyle(radius: 16, lift: 1.07))
-                        .contextMenu { TitleMenu(item: entry.item) }
+                    case .top10:
+                        ForEach(Array(row.items.enumerated()), id: \.element.key) { i, item in
+                            Button { router.openDetail = item } label: { TopTenCard(rank: i + 1, item: item) }
+                                .buttonStyle(HomeCard(radius: 16, scales: false) { if $0 { onFocusRow() } })
+                                .contextMenu { TitleMenu(item: item) }
+                        }
+                    case .collection:
+                        ForEach(row.collections) { c in
+                            Button { if let f = c.films.first { router.openDetail = f } } label: { CascadeCard(collection: c) }
+                                .buttonStyle(HomeCard(radius: 16, scales: false) { if $0 { onFocusRow() } })
+                        }
+                    case .portrait:
+                        ForEach(row.items, id: \.key) { item in
+                            Button { router.openDetail = item } label: { PortraitCard(item: item) }
+                                .buttonStyle(HomeCard(radius: 16, scales: false) { if $0 { onFocusRow() } })
+                                .contextMenu { TitleMenu(item: item) }
+                        }
                     }
                 }
-                .padding(.horizontal, TV.margin).padding(.vertical, 30)
+                .padding(.horizontal, 120).padding(.vertical, 26)
             }
             .scrollClipDisabled()
         }
         .focusSection()
     }
+
+    /// Enter on an episode card plays it; on a film or a show it opens the title page (spec §4.3).
+    private func open(_ e: ContinueEntry) {
+        if e.isEpisode { router.play(PlayRequest(item: e.item, season: e.season, episode: e.episode), from: nil) }
+        else { router.openDetail = e.item }
+    }
 }
 
-struct LandscapeCard: View {
-    let item: MediaItem
-    let subtitle: String?
-    @State private var dot = Theme.lamp
-    let progress: Double
+/// Focus on a card: ×1.09 on a spring with a deeper shadow (spec §3.2). Cards that hold a caption scale their
+/// picture themselves (`scales: false`), so the caption below does not grow with it.
+private struct HomeCard: ButtonStyle {
+    var radius: CGFloat = 16
+    var scales = true
+    var onFocus: (Bool) -> Void = { _ in }
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, radius: radius, scales: scales, onFocus: onFocus) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let radius: CGFloat, scales: Bool
+        let onFocus: (Bool) -> Void
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .environment(\.cardFocused, focused)
+                .scaleEffect(scales ? (configuration.isPressed ? 1.04 : focused ? 1.09 : 1) : 1)
+                .shadow(color: .black.opacity(scales ? (focused ? 0.65 : 0.45) : 0), radius: focused ? 30 : 13, y: focused ? 28 : 10)
+                .animation(.spring(response: 0.4, dampingFraction: 0.68), value: focused)
+                .onChange(of: focused) { _, f in onFocus(f) }
+        }
+    }
+}
 
+private struct CardFocusedKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var cardFocused: Bool { get { self[CardFocusedKey.self] } set { self[CardFocusedKey.self] = newValue } } }
+
+/// The picture part of a card, lifted on focus with its shadow.
+private struct Lifted: ViewModifier {
+    @Environment(\.cardFocused) private var focused
+    var radius: CGFloat = 16
+    func body(content: Content) -> some View {
+        content
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .scaleEffect(focused ? 1.09 : 1)
+            .shadow(color: .black.opacity(focused ? 0.65 : 0.45), radius: focused ? 30 : 13, y: focused ? 28 : 10)
+            .animation(.spring(response: 0.4, dampingFraction: 0.68), value: focused)
+    }
+}
+
+/// Continue Watching and New Episodes: 400 x 225, the words on the picture over a dark fade. Continue Watching
+/// has a dot bar on the picture and no time left; New Episodes has the New dot.
+private struct LandscapeCard: View {
+    let entry: ContinueEntry
+    let isNew: Bool
+    @State private var dot = Theme.lamp
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            Art(url: tmdbURL(item.underlyingMedia.backdropPath, "w780"))
-                .frame(width: 400, height: 225)
-            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.ink).lineLimit(1)
-                if let subtitle { Text(subtitle).font(.system(size: 17)).foregroundStyle(Theme.ink2) }
+            Art(url: tmdbURL(entry.item.backdropPath, "w780")).frame(width: 400, height: 225)
+            LinearGradient(colors: [.clear, .black.opacity(0.82)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 225 - 44).frame(maxHeight: .infinity, alignment: .bottom)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.item.title).font(.system(size: 21, weight: .bold)).foregroundStyle(V1.ink).lineLimit(1)
+                if let line = entry.episodeLine {
+                    Text(line + (entry.episodeName.map { " " + $0 } ?? "")).font(.system(size: 17, weight: .medium)).foregroundStyle(V1.ink2).lineLimit(1)
+                } else {
+                    Text(entry.item.year).font(.system(size: 17, weight: .medium)).foregroundStyle(V1.ink2)
+                }
+                if !isNew { DotBar(progress: entry.progress, art: dot, width: 364, step: 9).padding(.top, 8) }
             }
-            .padding(14)
-            if progress > 0 {
-                Capsule().fill(Accent.lit(dot)).frame(width: 400 * progress, height: 4)
-                    .frame(width: 400, height: 225, alignment: .bottomLeading)
+            .padding(.horizontal, 18).padding(.bottom, 14)
+            if isNew {
+                Circle().fill(dot).frame(width: 10, height: 10)
+                    .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
         .frame(width: 400, height: 225)
-        .task(id: item.key) { if progress > 0 { dot = await Accent.ofArt(item) } }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .task(id: entry.item.key) { dot = await Accent.ofArt(entry.item) }
     }
 }
 
-/// A row of titles. Top 10 gets rank numbers; collections get a cascade.
-struct HomeRowView: View {
-    let row: HomeRow
-    @EnvironmentObject private var router: TVRouter
-
+/// A poster, 220 x 330, with its watch mark; the caption shows only while it is focused (spec §3.2, 3.4).
+private struct PortraitCard: View {
+    let item: MediaItem
+    @Environment(\.cardFocused) private var focused
+    @State private var genres: [String] = []
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            ShelfTitle(text: row.title)
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: row.shape == .top10 ? 0 : 30) {
-                    ForEach(Array(row.items.enumerated()), id: \.element.key) { index, item in
-                        switch row.shape {
-                        case .top10:
-                            RankedPoster(rank: index + 1, item: item)
-                                .onTapGesture { router.openDetail = item }
-                                .contextMenu { TitleMenu(item: item) }
-                        case .collection:
-                            Button { router.openDetail = item } label: { CollectionStack(item: item, back: Array(row.items.dropFirst().prefix(2))) }
-                                .buttonStyle(LitCardStyle(radius: 20, lift: 1.07))
-                                .contextMenu { TitleMenu(item: item) }
-                        default:
-                            Button { router.openDetail = item } label: { PosterCard(item: item, width: 220).overlay(alignment: .bottom) { WatchMark(item: item, width: 220) } }
-                                .buttonStyle(LitCardStyle(radius: 20, lift: 1.07))
-                                .contextMenu { TitleMenu(item: item) }
-                        }
-                    }
-                }
-                .padding(.horizontal, TV.margin).padding(.vertical, 30)
+        VStack(alignment: .leading, spacing: 14) {
+            PosterCard(item: item, width: 220).overlay(alignment: .bottom) { WatchMark(item: item, width: 220) }
+                .modifier(Lifted())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.system(size: 20, weight: .semibold)).foregroundStyle(V1.ink).lineLimit(1)
+                Text(([item.year] + genres.prefix(2)).filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 17)).foregroundStyle(V1.ink2).lineLimit(1)
             }
-            .scrollClipDisabled()
+            .frame(width: 240, alignment: .leading)
+            .opacity(focused ? 1 : 0).offset(y: focused ? 8 : 0)
+            .animation(.easeOut(duration: 0.25), value: focused)
         }
-        .focusSection()
+        .frame(height: 330 + 14 + 54, alignment: .top)
+        .task(id: focused) { if focused, genres.isEmpty { genres = await MediaDetailsService.shared.extras(for: item).genres } }
     }
 }
 
-/// A solid rank numeral with an outline, the poster covering its right edge.
-struct RankedPoster: View {
+/// Top 10 (spec §3.7): a 200 px numeral beside the poster, the poster covering its right edge by 34 px; the
+/// focused numeral takes the title's colour.
+private struct TopTenCard: View {
     let rank: Int
     let item: MediaItem
-
+    @Environment(\.cardFocused) private var focused
+    @State private var tint = V1.ink
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            ZStack {
-                ForEach([(-3.0, 0.0), (3.0, 0.0), (0.0, -3.0), (0.0, 3.0)], id: \.0) { dx, dy in
-                    Text("\(rank)").font(.system(size: 200, weight: .black)).foregroundStyle(Theme.ink3)
-                        .offset(x: dx, y: dy)
-                }
-                Text("\(rank)").font(.system(size: 200, weight: .black)).foregroundStyle(Theme.page)
-            }
-            .frame(height: 330, alignment: .bottom)
-            .padding(.trailing, 60)
-            PosterCard(item: item, width: 220).overlay(alignment: .bottom) { WatchMark(item: item, width: 220) }
-                .padding(.leading, 96)
+            let fill = focused ? tint : V1.ink.opacity(0.4)
+            // one solid layer at ink .4 (stacked outline copies added up to nearly white)
+            Text("\(rank)").font(.system(size: 200, weight: .black)).foregroundStyle(fill)
+            .fixedSize()
+            .frame(height: 330, alignment: .bottomLeading)
+            .offset(y: 26)
+            .animation(.easeOut(duration: 0.25), value: focused)
+            PortraitCard(item: item).padding(.leading, rank >= 10 ? 190 : 104)
         }
-        .frame(width: 96 + 220 + 60 - 34, height: 330, alignment: .bottomLeading)
         .padding(.trailing, 30)
+        .task { tint = await Accent.of(item) }
     }
 }
 
-/// Collection art in front with two dimmed films behind, cascaded.
-struct CollectionStack: View {
-    let item: MediaItem
-    let back: [MediaItem]
-
+/// Collections, Cascade (spec §3.8): the collection's own art in front, two of its films stepping back behind it;
+/// on focus they spread.
+private struct CascadeCard: View {
+    let collection: HomeCollection
+    @Environment(\.cardFocused) private var focused
     var body: some View {
-        ZStack(alignment: .leading) {
-            ForEach(Array(back.enumerated()), id: \.element.key) { i, b in
-                Art(url: tmdbURL(b.underlyingMedia.posterPath, "w500"))
-                    .frame(width: 220, height: 330).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .brightness(i == 0 ? -0.45 : -0.68)
-                    .offset(x: CGFloat(44 * (i + 1)))
+        VStack(alignment: .leading, spacing: 14) {
+            ZStack(alignment: .leading) {
+                ForEach(Array(collection.films.prefix(2).enumerated().reversed()), id: \.offset) { i, f in
+                    Art(url: tmdbURL(f.posterPath, "w342"))
+                        .frame(width: 200, height: 300).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .brightness(i == 0 ? (focused ? -0.3 : -0.45) : (focused ? -0.55 : -0.68))
+                        .scaleEffect(i == 0 ? 0.93 : 0.86, anchor: .leading)
+                        .offset(x: i == 0 ? (focused ? 62 : 44) : (focused ? 118 : 84))
+                }
+                Art(url: tmdbURL(collection.poster ?? collection.films.first?.posterPath, "w342"))
+                    .frame(width: 200, height: 300).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(color: .black.opacity(0.55), radius: 16, y: 10)
             }
-            Art(url: tmdbURL(item.underlyingMedia.posterPath, "w500"))
-                .frame(width: 220, height: 330).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .frame(width: 300, height: 330, alignment: .leading)
+            .scaleEffect(focused ? 1.09 : 1, anchor: .leading)
+            .animation(.spring(response: 0.45, dampingFraction: 0.72), value: focused)
+            Text(collection.name).font(.system(size: 20, weight: .semibold)).foregroundStyle(focused ? V1.ink : V1.ink2).lineLimit(1)
+                .frame(width: 300, alignment: .leading)
         }
-        .frame(width: 330, height: 330, alignment: .leading)
     }
 }
 
-/// The hold-Enter menu: Details, Trailer (only when one exists), Hide.
+/// The hold-Enter menu: Details, Trailer (only when one exists), Hide. (Phase 2 makes it the glass menu.)
 struct TitleMenu: View {
     let item: MediaItem
     @EnvironmentObject private var router: TVRouter
@@ -451,4 +666,3 @@ struct TitleMenu: View {
         .task { hasTrailer = await TrailerService.key(for: item) != nil }
     }
 }
-
