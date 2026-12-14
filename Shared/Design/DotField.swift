@@ -28,10 +28,6 @@ struct PersonMask {
 final class DotField {
     /// People in the art: no dots on them.
     var mask: PersonMask?
-    /// Flying through rows (Adam, 2026-12-13): the field holds still and dims, and one dot per row flies to the right
-    /// edge as a rail, the current row's dot lit; when it settles they spring home.
-    var rail: (count: Int, index: Int)?
-    private var railK: Float = 0
     /// Text on screen: once the focus has settled, dots within 34 px fade out (quadratic), over about 0.4 s.
     var clear: [CGRect] = []
     var settled = false
@@ -100,25 +96,9 @@ final class DotField {
         // only the quiet zones on screen (rows loaded off screen kept theirs in the list), so each dot checks a few
         let screen = CGRect(origin: .zero, size: size).insetBy(dx: -40, dy: -40)
         let C = clear.filter { $0.intersects(screen) }.map { (Float($0.minX), Float($0.minY), Float($0.maxX), Float($0.maxY)) }
-        railK = rail != nil ? min(1, railK + dt / 0.22) : max(0, railK - dt / 0.35)
-        let rc = rail?.count ?? lastRail.count, ri = rail?.index ?? lastRail.index
-        if let r = rail { lastRail = r }
-        let railH: Float = min(760, Float(rc) * 44), railTop = (Float(size.height) - railH) / 2
-        let railStride = max(1, dots.count / max(1, rc))
         for i in dots.indices {
             var p = dots[i]
-            var hx = p.bx + sinf(p.by * 0.011 + t * 0.5 + p.ph) * 2.2, hy = p.by + cosf(p.bx * 0.009 + t * 0.42 + p.ph) * 2.2
-            // a rail dot: its home is its row's place on the right edge while flying
-            let railRow = railK > 0 && rc > 1 && i % railStride == 0 ? i / railStride : -1
-            if railRow >= 0, railRow < rc {
-                hx = Float(size.width) - 58
-                hy = railTop + railH * Float(railRow) / Float(rc - 1)
-            } else if railK > 0.98 {
-                // the rest of the field holds still (no physics while flying), dimmed
-                dots[i] = p
-                if b0(p, t) * 0.35 >= 0.045 { addDot(p, b0(p, t) * 0.35, 0, W, Hh) }
-                continue
-            }
+            let hx = p.bx + sinf(p.by * 0.011 + t * 0.5 + p.ph) * 2.2, hy = p.by + cosf(p.bx * 0.009 + t * 0.42 + p.ph) * 2.2
             var near: Float = 0
             for _ in 0..<2 {
                 var fx: Float = 0, fy: Float = 0
@@ -158,12 +138,6 @@ final class DotField {
             if let Q = quiet, CGFloat(p.x) > Q.minX, CGFloat(p.x) < Q.maxX, CGFloat(p.y) > Q.minY, CGFloat(p.y) < Q.maxY { b *= 0.35 }
             if b < 0.045 { continue }
             if let m = mask, m.covers(p.x, p.y) { continue }
-            if railRow >= 0, railRow < rc {
-                // the rail: the current row's dot larger and lit
-                let on = railRow == ri % rc
-                b = max(b, railK * (on ? 0.95 : 0.38))
-                if railK > 0.5 { addDot(p, b, on ? 2.4 : 0.6, W, Hh); continue }
-            } else if railK > 0 { b *= 1 - 0.65 * railK }
             let q = Int(min(16, (min(0.8, b * 2) * 16).rounded())), rad = CGFloat(1.1 + 1.4 * min(1, b * 2) + spd * 0.6)
             let rect = CGRect(x: CGFloat(p.x) - rad, y: CGFloat(p.y) - rad, width: rad * 2, height: rad * 2)
             if let pal = palette {
@@ -173,21 +147,6 @@ final class DotField {
                 buckets[q].addEllipse(in: rect)
             }
         }
-    }
-
-    private var lastRail: (count: Int, index: Int) = (0, 0)
-    /// A held dot's light: the band only.
-    private func b0(_ p: Dot, _ t: Float) -> Float {
-        let band = sinf(p.bx * 0.0032 - p.by * 0.0014 - t * 0.34 + sinf(p.by * 0.0022 + t * 0.14) * 1.6)
-        return 0.07 + 0.1 * powf(max(0, band), 1.5)
-    }
-    private func addDot(_ p: Dot, _ b: Float, _ extra: CGFloat, _ W: Float, _ Hh: Float) {
-        let q = Int(min(16, (min(0.8, b * 2) * 16).rounded())), rad = CGFloat(1.1 + 1.4 * min(1, b * 2)) + extra
-        let rect = CGRect(x: CGFloat(p.x) - rad, y: CGFloat(p.y) - rad, width: rad * 2, height: rad * 2)
-        if let pal = palette {
-            tonePaths[pal.tone(x: p.bx, y: p.by, width: W, height: Hh) * 17 + q].addEllipse(in: rect)
-            if let pp = prev { prevPaths[pp.tone(x: p.bx, y: p.by, width: W, height: Hh) * 17 + q].addEllipse(in: rect) }
-        } else { buckets[q].addEllipse(in: rect) }
     }
 
     func draw(in ctx: inout GraphicsContext) {
@@ -222,7 +181,6 @@ final class FieldStage {
     var pointer: CGPoint?
     var quiet: CGRect?
     var mask: PersonMask?
-    var rail: (count: Int, index: Int)?
     /// Set to log the field's frame rate every few seconds ("[dion] fps: <name> 58").
     var name: String?
     var lastLog = Date.distantPast
@@ -270,7 +228,7 @@ struct DotFieldView: View {
                 field.clear = Array(stage.text.values)
                 field.settled = stage.settled
                 field.spacing = spacing; field.clearReach = clearReach; field.clearFloor = clearFloor; field.reach = reach
-                field.pointer = stage.pointer; field.quiet = stage.quiet; field.mask = stage.mask; field.rail = stage.rail
+                field.pointer = stage.pointer; field.quiet = stage.quiet; field.mask = stage.mask
                 field.step(to: tl.date, focus: stage.focusRect(at: tl.date))
                 if let n = stage.name, tl.date.timeIntervalSince(stage.lastLog) > 4 {
                     stage.lastLog = tl.date
