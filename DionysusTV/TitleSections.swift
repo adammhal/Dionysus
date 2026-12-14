@@ -468,6 +468,9 @@ struct FilmPage<Header: View>: View {
     @Binding var inSections: Bool
     var debugSection: Int?
     @Binding var cycle: Bool
+    /// A show's extras: set to bring focus to the first section; Up from it hands back to the wheel.
+    var enter: Binding<Bool> = .constant(false)
+    var onLeaveTop: (() -> Void)? = nil
     @FocusState private var sfocus: SectionSpot?
     @State private var heights: [Int: CGFloat] = [:]
     @State private var fake: Int?
@@ -498,6 +501,12 @@ struct FilmPage<Header: View>: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
         .onChange(of: sfocus == nil && debugSection == nil) { _, out in if inSections == out { inSections = !out } }
+        .onChange(of: enter.wrappedValue) { _, go in
+            guard go else { return }
+            enter.wrappedValue = false
+            Task { @MainActor in try? await Task.sleep(for: .milliseconds(60)); sfocus = .cell(section: 0, column: 0) }
+        }
+        .onMoveCommand { d in if d == .up, case .cell(0, _)? = sfocus { onLeaveTop?() } }
         #if DEBUG
         .onChange(of: cycle) { _, go in
             guard go else { return }

@@ -30,9 +30,21 @@ final class TitleModel: ObservableObject {
 
     func load() async {
         guard seasons.isEmpty, case .tvShow = item, let d = try? await APIService.shared.fetchTVShowDetails(id: item.id) else { return }
-        seasons = d.seasons.filter { $0.seasonNumber > 0 }
-        // every season up front, so a peek never shows an empty row
-        await withTaskGroup(of: Void.self) { g in for s in seasons { g.addTask { await self.episodes(for: s.seasonNumber) } } }
+        let list = d.seasons.filter { $0.seasonNumber > 0 }
+        // every season up front, so a peek never shows an empty row; fetched together and published once (each
+        // season published as it came redrew the whole page five times in a row, 0.3-0.7 s stalls on the TV)
+        let api = APIService.shared, id = item.id
+        let all = await withTaskGroup(of: (Int, [Episode]?).self) { g in
+            for s in list { g.addTask { (s.seasonNumber, try? await api.fetchSeasonDetails(tvShowId: id, seasonNumber: s.seasonNumber).episodes) } }
+            var r: [Int: [Episode]] = [:]
+            for await (n, e) in g { if let e { r[n] = e } }
+            return r
+        }
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) {
+            seasons = list
+            for (n, e) in all where episodes[n] == nil { episodes[n] = e }
+        }
     }
 
     /// Loaded on demand, for the season in focus and its neighbours.
@@ -106,14 +118,19 @@ struct TitleView: View {
     @State private var built = 0
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
 
-    /// The seasons are on screen before focus moves to a card, so the focus can reach it.
-    @State private var showSeasons = false
+    /// A show's three stages (v1.9 item 7, board r28): the top, the wheel, the extras.
+    enum ShowStage { case top, eps, more }
+    @State private var showStage = ShowStage.top
+    @State private var enterExtras = false
+    /// Kept for the code that asks "are we on the seasons": the wheel stage, or an episode open over it.
+    private var showSeasons: Bool { showStage == .eps }
     private var inSeasons: Bool {
         // the episode detail sits over the seasons, so the page stays on them while it is open and as it closes
         if lift != nil { return true }
         if case .card = focus { return true }
-        return showSeasons
+        return showStage == .eps
     }
+    private var awayFromTop: Bool { inSeasons || inSections || showStage == .more }
 
     /// The focused season's row top on screen, and the distance between rows (v1.1: 585).
     private let line: CGFloat = 300
@@ -128,10 +145,9 @@ struct TitleView: View {
                 V1.page.ignoresSafeArea().formPart(.page)
                 // one long page: the art and the title slide up together and the seasons come in under them
                 Group { if built >= 1 { art(g.size) } }
-                    .offset(y: inSeasons ? -g.size.height : 0)
-                    .animation(slide, value: inSeasons)
-                    .opacity(inSections ? 0.2 : 1)
-                    .animation(V1.fade, value: inSections)
+                    // the backdrop drops to .2 for the wheel and the extras (v1.9 item 7)
+                    .opacity(awayFromTop ? 0.2 : 1)
+                    .animation(V1.fade, value: awayFromTop)
                     .formPart(.page)
                 if built >= 2 {
                 DotFieldView(stage: stage, art: model.item.backdropPath ?? model.item.posterPath)
@@ -142,23 +158,14 @@ struct TitleView: View {
                     .formPart(.page)
                 }
                 if model.item.isShow {
-                    VStack(alignment: .leading, spacing: 0) {
-                        header.frame(height: g.size.height, alignment: .topLeading)
-                        // clipped to its own screen: the rows above the focused season sit at negative offsets and
-                        // would otherwise draw over the title
-                        wheel(g.size).frame(width: g.size.width, height: g.size.height, alignment: .topLeading).clipped()
-                            // out of the focus engine's reach on the title, so left and right stay on the actions
-                            .disabled(!inSeasons)
-                    }
-                    .offset(y: inSeasons ? -g.size.height : 0)
-                    .animation(slide, value: inSeasons)
-                    // off while the detail is open; back on the moment it closes, so focus can go home to the card
-                    .disabled(lift != nil && !closing)
+                    showPage(g.size)
+                        // off while the detail is open; back on the moment it closes, so focus can go home to the card
+                        .disabled(lift != nil && !closing)
                 } else {
                     filmPage(g.size)
                 }
                 // v1.9 item 2: the chips leave with the title text (up 80, fade) for the wheel and the sections
-                let away = inSeasons || inSections
+                let away = awayFromTop
                 if built >= 2 {
                 RatingChips(ratings: ratings, mine: mine)
                     .formPart(.ratings)
@@ -260,11 +267,29 @@ struct TitleView: View {
             }
             #endif
             #if DEBUG
+            // -wheelCycle: the real path on the TV, measured: Down into the wheel, turn the seasons, back up
+            if ProcessInfo.processInfo.arguments.contains("-wheelCycle"), model.item.isShow {
+                try? await Task.sleep(for: .seconds(3))
+                Hitch.shared.start(); Hitch.shared.label = "top idle"
+                try? await Task.sleep(for: .seconds(2))
+                Hitch.shared.label = "enter wheel"; enterSeasons()
+                try? await Task.sleep(for: .seconds(1.5))
+                let ns = model.seasons.map(\.seasonNumber)
+                for n in ns.dropFirst().prefix(3) + ns.prefix(3).reversed() {
+                    Hitch.shared.label = "turn to \(n)"; focus = .card(season: n, episode: spot[n] ?? 0)
+                    try? await Task.sleep(for: .seconds(1.2))
+                }
+                Hitch.shared.label = "across"
+                for e in [1, 2, 3, 2, 1, 0] { focus = .card(season: ns[0], episode: e); try? await Task.sleep(for: .milliseconds(500)) }
+                Hitch.shared.label = "leave wheel"; leaveSeasons()
+                try? await Task.sleep(for: .seconds(1.5))
+                Hitch.shared.flush(); log("hitch: done")
+            }
             // -seasons <season> <episode>: land in the wheel at launch, for the simulator
             let a = ProcessInfo.processInfo.arguments
             if let i = a.firstIndex(of: "-seasons"), i + 2 < a.count, let sn = Int(a[i + 1]), let ep = Int(a[i + 2]) {
                 await model.episodes(for: sn)
-                showSeasons = true
+                showStage = .eps
                 season = sn; spot[sn] = ep
                 try? await Task.sleep(for: .milliseconds(1200))
                 focus = .card(season: sn, episode: ep)
@@ -325,7 +350,7 @@ struct TitleView: View {
             stage.focused = f; moved(f)
         }
         // Back from the seasons returns to the show; Back from the show leaves it
-        .onExitCommand(perform: lift != nil ? { closeEpisode() } : inSections ? { focus = playable ? .resume : .sources } : panel ? { pageTask?.cancel(); withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : formBack)
+        .onExitCommand(perform: lift != nil ? { closeEpisode() } : inSections ? { focus = playable ? .resume : .sources } : panel ? { pageTask?.cancel(); withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : showStage == .more ? { toWheel() } : inSeasons ? { leaveSeasons() } : formBack)
         .onChange(of: panel) { _, open in if open { openPanel() } }
         .onChange(of: inSeasons) { _, s in if s { stage.text["meta"] = nil; stage.text["overview"] = nil } }
     }
@@ -497,64 +522,119 @@ struct TitleView: View {
 
     // MARK: the wheel
 
-    /// Rows sit at fixed slots round one line; turning moves every row by one slot, so the rows above and below
-    /// travel with their own content (no separate dimming boxes). Only the seasons near focus are built.
+    /// A show's page on one screen (v1.9 item 7): the title text lifts away (-80, fade) for the wheel, the wheel
+    /// peeks 620 below on the top stage and rises 420 and fades for the extras.
+    private func showPage(_ size: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            header.frame(width: size.width, height: size.height, alignment: .topLeading)
+                .offset(y: showStage == .top ? 0 : -80)
+                .opacity(showStage == .top ? 1 : 0)
+                .animation(V1.spatial, value: showStage)
+                .disabled(showStage != .top)
+            wheel(size)
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .clipped()
+                // the board's top and bottom fades (9%), painted over rather than masked
+                .overlay(alignment: .top) { LinearGradient(colors: [V1.page, V1.page.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 97).allowsHitTesting(false).opacity(showStage == .eps ? 1 : 0) }
+                .offset(y: showStage == .top ? 620 : showStage == .more ? -420 : 0)
+                .opacity(showStage == .more ? 0 : 1)
+                .animation(.spring(response: 0.7, dampingFraction: 0.86), value: showStage)
+                // out of the focus engine's reach on the top stage, so left and right stay on the keys
+                .disabled(showStage != .eps && lift == nil)
+                // past either end the wheel hands on, turning or not: up to the title, down to the extras
+                .onMoveCommand { d in
+                    guard showStage == .eps, lift == nil, case .card(let s, _)? = focus else { return }
+                    let first = model.seasons.first?.seasonNumber, last = model.seasons.last?.seasonNumber
+                    if d == .up, s == first { leaveSeasons() }
+                    if d == .down, s == last { toExtras() }
+                }
+            FilmPage(header: Color.clear.frame(width: size.width, height: 760), size: size,
+                     item: model.item, info: built >= 3 ? info : nil, tint: tint, stage: stage,
+                     openTitle: { router.openDetail = $0 }, playVideo: { video = $0 }, openReview: { review = $0 },
+                     inSections: $inSections, debugSection: nil, cycle: $cycleSections,
+                     enter: $enterExtras, onLeaveTop: { toWheel() })
+                .opacity(showStage == .more ? 1 : 0)
+                .animation(V1.fade, value: showStage)
+                .disabled(showStage != .more)
+        }
+    }
+
+    /// The drum (board r28): rows 500 apart round a line at 300 (540 while turning), the whole drum at .86 (.6
+    /// while turning) round (120, 580). Neighbours show at .85 under a .5 shade at rest; while turning they fall
+    /// off 1, .62, .3, .12. Only the seasons near focus are built.
     private func wheel(_ size: CGSize) -> some View {
         let index = model.seasons.firstIndex { $0.seasonNumber == season } ?? 0
+        let top = showStage == .top
         return ZStack(alignment: .topLeading) {
             ForEach(Array(model.seasons.enumerated()), id: \.element.id) { i, s in
-                if abs(i - index) <= 2 {
-                    let here = i == index
-                    row(s.seasonNumber, here: here, width: size.width)
-                        // peek: the rows above and below darkened 50%, at about 85%, on the pixels themselves
-                        .colorMultiply(here ? .white : Color(white: 0.5))
-                        .opacity(here ? 1 : 0.85)
-                        .offset(y: line + CGFloat(i - index) * gap)
+                let d = i - index, ad = abs(d)
+                // only the rows that can be seen: the current one on the top stage, its neighbours at rest, two more
+                // while turning (every row of every season built at once blocked the main thread for 0.7 s)
+                if ad <= (top ? 0 : turning ? 3 : 1) {
+                    let here = d == 0
+                    let alpha: Double = top ? (here ? 1 : 0) : turning ? [1, 0.62, 0.3, 0.12][ad] : (here ? 1 : ad == 1 ? 0.85 : 0)
+                    row(s, here: here, width: size.width)
+                        .overlay { V1.page.opacity(here || turning || top ? 0 : 0.5).padding(.bottom, -40).allowsHitTesting(false) }
+                        .opacity(alpha)
+                        .offset(y: 300 + CGFloat(d) * (turning ? 540 : 500))
                 }
             }
         }
-        // while the wheel turns everything shrinks together, round the focus line
-        .scaleEffect(turning ? 0.6 : 1, anchor: UnitPoint(x: V1.margin / size.width, y: (line + 200) / size.height))
-        .animation(.smooth(duration: 0.55), value: index)
-        .animation(.smooth(duration: 0.5), value: turning)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .scaleEffect(turning ? 0.6 : 0.86, anchor: UnitPoint(x: 120 / size.width, y: 580 / size.height))
+        .offset(y: turning ? -10 : -30)
+        .animation(.spring(response: 0.75, dampingFraction: 0.8), value: index)
+        .animation(.spring(response: 0.75, dampingFraction: 0.8), value: turning)
     }
 
-    private func row(_ n: Int, here: Bool, width: CGFloat) -> some View {
+    private func row(_ s: SeasonSummary, here: Bool, width: CGFloat) -> some View {
+        let n = s.seasonNumber
         let eps = model.episodes[n] ?? []
         let at = spot[n] ?? 0
-        let step = V1.card.width + V1.gap
-        return VStack(alignment: .leading, spacing: 18) {
-            Text("Season \(n)").font(.system(size: 34, weight: .bold)).foregroundStyle(V1.ink)
-                .scaleEffect(here ? 1.3 : 1, anchor: .bottomLeading)
-                .padding(.leading, V1.margin)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] r in stage.text["season\(n)"] = here ? r : nil }
-            // no ScrollView: the row slides by its own offset, so the focused episode always sits at the left
-            // margin with a sliver of the one before it showing
-            HStack(alignment: .top, spacing: V1.gap) {
+        let year = eps.compactMap { $0.airDate?.prefix(4) }.first.map(String.init)
+        return ZStack(alignment: .topLeading) {
+            // the label: "Season n" and its count and year; the current one lifts 34 and grows 1.3 at rest
+            HStack(spacing: 16) {
+                Text("Season \(n)").font(.system(size: 32, weight: .bold)).foregroundStyle(V1.ink)
+                Text([eps.isEmpty ? nil : "\(eps.count) episodes", year].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 22, weight: .medium)).foregroundStyle(V1.ink3)
+            }
+            .frame(height: 60)
+            .scaleEffect(here && !turning ? 1.3 : 1, anchor: .leading)
+            .offset(y: here && !turning ? -34 : 0)
+            .padding(.leading, 120)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] r in stage.text["season\(n)"] = here ? r : nil }
+            // the episodes: 520 wide, 40 apart, the focused one at the margin with 30 of the one before showing
+            HStack(alignment: .top, spacing: 40) {
                 if eps.isEmpty {
-                    ForEach(0..<4, id: \.self) { _ in RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.05)).frame(width: V1.card.width, height: V1.card.height) }
+                    ForEach(0..<4, id: \.self) { _ in RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.05)).frame(width: 520, height: 292) }
                 }
                 ForEach(Array(eps.enumerated()), id: \.element.id) { i, ep in
-                    // every card is built, so the row only ever slides; the art loads for the ones near focus
+                    // only the cards near the focused one are real; the rest hold their place empty, so nothing moves
+                    if i < at - 3 || i > at + 5, !(lift?.season == n && lift?.index == i) {
+                        Color.clear.frame(width: 520, height: 292)
+                    } else {
                     V1EpisodeCard(episode: ep, fallback: model.item.backdropPath,
                                   // the held card keeps its focused size under the panel, so the still lands on it exactly
                                   focused: focus == .card(season: n, episode: i) || (lift?.season == n && lift?.index == i),
                                   near: i >= at - 2 && i <= at + 5,
                                   hidden: lift?.season == n && lift?.index == i,
+                                  rowCurrent: here, past: i < at, overview: !turning,
                                   onHold: { openEpisode(season: n, index: i) }) {
                         play(season: n, episode: i)
                     }
                     .focused($focus, equals: .card(season: n, episode: i))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[Spot.card(season: n, episode: i)] = $0 }
+                    }
                 }
             }
-            .padding(.vertical, 30)
-            .padding(.leading, V1.margin)
-            .offset(x: -CGFloat(at) * step)
-            .animation(V1.spatial, value: at)
+            .padding(.leading, 120)
+            .offset(x: (at > 0 ? 30 : 0) - CGFloat(at) * 560, y: 92)
+            .animation(.spring(response: 0.6, dampingFraction: 0.8), value: at)
             .fixedSize()
             .frame(width: width, alignment: .leading)
         }
+        .frame(width: width, height: 560, alignment: .topLeading)
         .focusSection()
         .task(id: here) { if here { await model.episodes(for: n) } }
     }
@@ -565,11 +645,11 @@ struct TitleView: View {
     /// focus hand-off is dropped so it never pulls the page down again.
     private func enterSeasons() {
         guard !inSeasons else { return }
-        showSeasons = true
+        withAnimation(V1.spatial) { showStage = .eps }
         pageTask?.cancel()
         pageTask = Task {
             try? await Task.sleep(for: .milliseconds(90))
-            guard !Task.isCancelled, showSeasons else { return }
+            guard !Task.isCancelled, showStage == .eps else { return }
             focus = .card(season: season, episode: spot[season] ?? 0)
         }
     }
@@ -611,9 +691,9 @@ struct TitleView: View {
         guard let ep = model.episodes[s]?[safe: i], let f = stage.frames[Spot.card(season: s, episode: i)] else { return }
         let still = CGRect(x: f.minX, y: f.minY, width: V1.card.width, height: V1.card.height)
             .insetBy(dx: -V1.card.width * 0.035, dy: -V1.card.height * 0.035)
-        let nameY = f.minY + V1.card.height + 16 + 10
+        let nameY = f.minY + V1.card.height + 22
         let from = LiftFrom(still: still, name: CGRect(x: f.minX, y: nameY, width: V1.card.width, height: 29),
-                            overview: CGRect(x: f.minX, y: nameY + 29 + 6, width: V1.card.width, height: 54))
+                            overview: CGRect(x: f.minX, y: nameY + 29 + 8, width: V1.card.width, height: 54))
         let m = SourcesModel(request: SourcesRequest(item: model.item, season: s, episode: ep.episodeNumber))
         liftSources = m; liftExtras = nil
         lifted = false; shown = false; closing = false; panelFade = 1
@@ -693,13 +773,30 @@ struct TitleView: View {
 
     private func leaveSeasons() {
         pageTask?.cancel()
-        showSeasons = false
-        focus = .resume
+        withAnimation(V1.spatial) { showStage = .top }
+        focus = playable ? .resume : .sources
+    }
+    /// Down at the last season: the extras.
+    private func toExtras() {
+        guard showStage == .eps, info.map({ TitleSectionsCount.of($0) > 0 }) == true else { return }
+        pageTask?.cancel()
+        withAnimation(V1.spatial) { showStage = .more }
+        enterExtras = true
+    }
+    /// Up from the first extra, or Back from the extras: the wheel, on the episode it was left on.
+    private func toWheel() {
+        withAnimation(V1.spatial) { showStage = .eps }
+        pageTask?.cancel()
+        pageTask = Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled, showStage == .eps else { return }
+            focus = .card(season: season, episode: spot[season] ?? 0)
+        }
     }
 
     private func moved(_ f: Spot?) {
         guard case .card(let s, let e)? = f else {
-            if f == .resume || f == .episodes { showSeasons = false }
+            if (f == .resume || f == .sources), showStage == .eps { withAnimation(V1.spatial) { showStage = .top } }
             settle(); return
         }
         if s == season, case let was = spot[s] ?? 0, was != e { stage.sweep(dx: CGFloat(e - was) * (V1.card.width + V1.gap)) }
@@ -748,6 +845,11 @@ struct V1EpisodeCard: View {
     let focused: Bool
     var near = true
     var hidden = false
+    /// Board r28: the cards of other seasons sit at .4, watched ones at .38, unaired ones at .4 and greyer, the rest
+    /// of the current season at .55. The focused one is ×1.07 with 30 corners at full brightness.
+    var rowCurrent = true
+    var past = false
+    var overview = true
     var onHold: (() -> Void)?
     let action: () -> Void
     /// A hold opens the detail; the release after it must not also play.
@@ -755,41 +857,71 @@ struct V1EpisodeCard: View {
     /// Once near, the art stays, so sliding back never blanks a card.
     @State private var seen = false
 
+    private var future: Bool { (ReleaseStatusDay.of(episode.airDate) ?? .distantPast) > Date() }
+    private var shade: (Double, Double) {
+        if focused { return (1, 1) }
+        if !rowCurrent { return (0.4, 0.6) }
+        if future { return (0.4, 0.4) }
+        if past { return (0.38, 0.6) }
+        return (0.55, 0.8)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             Button { if hold.held { hold.held = false } else { action() } } label: {
                 Art(url: (near || seen) ? tmdbURL(episode.stillPath ?? fallback, "w780") : nil)
-                    .frame(width: V1.card.width, height: V1.card.height)
+                    .frame(width: 520, height: 292)
                     .background(Color.white.opacity(0.05))
-                    .overlay(alignment: .bottomLeading) {
-                        Text("E\(episode.episodeNumber)").font(.system(size: 22, weight: .heavy)).foregroundStyle(V1.ink)
-                            .padding(.horizontal, 12).frame(height: 36).background(.black.opacity(0.5), in: Capsule()).padding(14)
+                    .colorMultiply(Color(white: shade.0))
+                    .overlay(alignment: .topLeading) {
+                        Text("\(episode.episodeNumber)").font(.system(size: 20, weight: .heavy)).foregroundStyle(V1.ink)
+                            .padding(.horizontal, 12).frame(height: 34).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10)).padding(16)
                     }
-                    .overlay(Color.black.opacity(focused ? 0 : 0.45))
                     .clipShape(RoundedRectangle(cornerRadius: focused ? 30 : 16, style: .continuous))
                     .scaleEffect(focused ? 1.07 : 1)
-                    .animation(V1.spatial, value: focused)
+                    .animation(.spring(response: 0.55, dampingFraction: 0.74), value: focused)
+                    .animation(.easeOut(duration: 0.4), value: shade.0)
             }
             // v1.1: a long-press opens the episode, a plain click plays. tvOS sends no long-press gesture to a
             // Button, so the hold is timed from the press itself.
             .buttonStyle(V1CardPress(hold: hold, onHold: onHold))
             .onChange(of: near, initial: true) { _, n in if n { seen = true } }
             .focusEffectDisabled()
-            VStack(alignment: .leading, spacing: 6) {
-                Text(episode.name).font(.system(size: 24, weight: .semibold)).foregroundStyle(V1.ink).lineLimit(1)
-                if let o = episode.overview, !o.isEmpty {
-                    Text(o).font(.system(size: 20)).foregroundStyle(V1.ink2).lineLimit(2)
-                }
+            HStack(spacing: 10) {
+                Text("E\(episode.episodeNumber)").foregroundStyle(future ? V1.ink3 : V1.ink)
+                Text(episode.name).foregroundStyle(focused ? V1.ink : V1.ink2)
             }
-            .frame(width: V1.card.width, alignment: .leading)
-            .opacity(focused ? 1 : 0)
-            .offset(y: focused ? 10 : 0)
-            .animation(V1.fade, value: focused)
+            .font(.system(size: 24, weight: .semibold)).lineLimit(1)
+            .opacity(past && !focused ? 0.6 : 1)
+            .frame(width: 520, alignment: .leading)
+            .padding(.top, 22)
+            if let o = episode.overview, !o.isEmpty {
+                Text(o).font(.system(size: 20)).lineSpacing(4).foregroundStyle(V1.ink3).lineLimit(2)
+                    .frame(width: 520, alignment: .leading)
+                    .padding(.top, 8)
+                    .opacity(focused && overview ? 1 : 0)
+                    .animation(.easeOut(duration: 0.35), value: focused && overview)
+            }
         }
         // lifted into the panel: the panel draws it until it lands back, and it comes back in one frame. Not quite
         // zero: tvOS will not focus an invisible view, and focus has to be home (the card lit) before it lands
         .opacity(hidden ? 0.02 : 1)
         .animation(nil, value: hidden)
+    }
+}
+
+/// A TMDB day, read anywhere (ReleaseStatus.day is main-actor).
+enum ReleaseStatusDay {
+    /// One formatter, made once: one per card per redraw blocked the main thread for seconds on a show's wheel.
+    nonisolated(unsafe) private static let f: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX"); return f }()
+    nonisolated(unsafe) private static var memo: [String: Date] = [:]
+    static func of(_ s: String?) -> Date? {
+        guard let s, s.count >= 10 else { return nil }
+        let k = String(s.prefix(10))
+        if let d = memo[k] { return d }
+        let d = f.date(from: k)
+        if let d { memo[k] = d }
+        return d
     }
 }
 

@@ -55,9 +55,10 @@ enum ReleaseStatus {
         return (earliest([4, 5]), earliest([2, 3]))
     }
 
+    /// One formatter for every call (a new one per call is slow, and this is called from views).
+    private static let dayFormat: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = .current; return f }()
     static func day(_ s: String?) -> Date? {
         guard let s, s.count >= 10 else { return nil }
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = .current
-        return f.date(from: String(s.prefix(10)))
+        return dayFormat.date(from: String(s.prefix(10)))
     }
 }
