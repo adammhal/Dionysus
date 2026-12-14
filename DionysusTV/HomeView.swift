@@ -208,6 +208,12 @@ struct HomeView: View {
     /// The hero follows the focused Continue Watching card (spec §2.1).
     @State private var heroID: String?
     @State private var currentRow: String?
+    @FocusState private var focus: String?
+    /// The hold menu: the title, the card's frame, and its episode (spec §4.4).
+    @State private var menu: (item: MediaItem, frame: CGRect, entry: ContinueEntry?)?
+    @State private var rowsAlpha = 1.0
+    /// The endless loop (spec §4.1): the rows come round again, as one scroll.
+    private let copies = 6
 
     private func visible(_ item: MediaItem) -> Bool {
         if hidden.keys.contains(item.key) { return false }
@@ -230,6 +236,32 @@ struct HomeView: View {
     private var continueEntries: [ContinueEntry] { model.continueItems.filter { visible($0.item) } }
     private var heroEntry: ContinueEntry? { continueEntries.first { $0.id == heroID } ?? continueEntries.first }
 
+    private var firstCW: String? {
+        rows.first.flatMap { r in r.shape == .landscape ? r.entries.first.map { HomeShelf.fid(0, r.id, $0.id) } : r.items.first.map { HomeShelf.fid(0, r.id, $0.key) } }
+    }
+    private var atHero: Bool { focus == nil || focus == "hero" }
+
+    private func backToTop() {
+        guard let top = firstCW else { return }
+        if focus == top { focus = "hero"; return }
+        let far = !(focus?.hasPrefix("0|") ?? true) || (currentRow.map { r in rows.firstIndex { "0|\($0.id)" == r } ?? 0 } ?? 0) > 2
+        if far {
+            // the long way round: the rows fade out, the scroll goes home, they fade back in at the top
+            withAnimation(.easeIn(duration: 0.17)) { rowsAlpha = 0 }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(170))
+                scroll.scrollTo(edge: .top); focus = top
+                withAnimation(.easeOut(duration: 0.22)) { rowsAlpha = 1 }
+            }
+        } else { withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { scroll.scrollTo(edge: .top); focus = top } }
+    }
+
+    @ViewBuilder private func holdMenu(_ m: (item: MediaItem, frame: CGRect, entry: ContinueEntry?)) -> some View {
+        HoldMenu(item: m.item, entry: m.entry, focus: $focus, close: { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { menu = nil } })
+            .position(x: min(max(m.frame.midX, 190), 1730), y: max(120, m.frame.minY - 110))
+            .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             ZStack(alignment: .topLeading) {
@@ -241,27 +273,39 @@ struct HomeView: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
                         // the hero's fixed slots (spec §2.3): the keys are the only focusable part
-                        HeroBlock(entry: heroEntry)
+                        HeroBlock(entry: heroEntry, focus: $focus)
                             .frame(height: 690, alignment: .topLeading)
                             .opacity(1 - depth)
                             .offset(y: -80 * depth)
                             .blur(radius: 4 * depth)
-                        VStack(alignment: .leading, spacing: 46) {
-                            ForEach(rows) { row in
-                                HomeShelf(row: row, current: currentRow == row.id,
-                                          onFocusEntry: { e in if row.id == "continue" { heroID = e.id } ; currentRow = row.id },
-                                          onFocusRow: { currentRow = row.id })
+                        LazyVStack(alignment: .leading, spacing: 46) {
+                            ForEach(0..<copies, id: \.self) { copy in
+                                ForEach(rows) { row in
+                                    let rid = "\(copy)|\(row.id)"
+                                    HomeShelf(row: row, current: currentRow == rid, copy: copy, focus: $focus,
+                                              onFocusEntry: { e in if row.id == "continue", copy == 0 { heroID = e.id }; currentRow = rid },
+                                              onFocusRow: { currentRow = rid },
+                                              onHold: { item, frame, e in withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { menu = (item, frame, e) } })
+                                        .id(rid)
+                                }
                             }
                         }
                         .padding(.bottom, 120)
+                        .opacity(rowsAlpha)
+                        .disabled(menu != nil)
                     }
                 }
                 .scrollClipDisabled()
                 .scrollPosition($scroll)
+                // Back (spec §4.1): from anywhere in the rows, to the top Continue Watching (the long way round blinks);
+                // from there to the hero; from the hero, the sidebar
+                .onExitCommand(perform: menu != nil ? { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { menu = nil } }
+                               : atHero ? nil : { backToTop() })
                 .onScrollGeometryChange(for: Double.self) { min(1, max(0, ($0.contentOffset.y + $0.contentInsets.top - 180) / 260)) } action: { _, v in
                     withAnimation(.smooth(duration: 0.3)) { depth = v }
                 }
             }
+            .overlay(alignment: .topLeading) { if let m = menu { holdMenu(m) } }
             .ignoresSafeArea()
             .navigationDestination(for: MediaItem.self) { TitleView(item: $0) }
             .task {
@@ -317,6 +361,7 @@ private struct HeroBackdrop: View {
 /// Logo, episode line, progress and two keys, each in a fixed slot: changing show moves nothing.
 private struct HeroBlock: View {
     let entry: ContinueEntry?
+    var focus: FocusState<String?>.Binding
     @EnvironmentObject private var router: TVRouter
     @State private var tint = Theme.lamp
     @State private var dot = Theme.lamp
@@ -369,8 +414,10 @@ private struct HeroBlock: View {
                         .frame(width: 200, height: 66)
                 }
                 .v1Key(primary: true, tint: tint, corner: 18)
-                Button { if let e = entry { router.openDetail = e.item } } label: {
-                    Text(entry?.isEpisode == true ? "Episodes" : "Details").font(.system(size: 25, weight: .semibold)).keyInk()
+                .focused(focus, equals: "hero")
+                // v1.9: the hero hands off into the title page's Play + Sources, so its second key is Sources
+                Button { if let e = entry { router.openSources = SourcesRequest(item: e.item, season: e.season, episode: e.episode) } } label: {
+                    Label("Sources", systemImage: "list.bullet").font(.system(size: 25, weight: .semibold)).keyInk()
                         .frame(width: 200, height: 66)
                 }
                 .v1Key(primary: false, tint: tint, corner: 18)
@@ -455,9 +502,15 @@ struct DotBar: View, Animatable {
 private struct HomeShelf: View {
     let row: HomeRow
     let current: Bool
+    /// Which copy of the rows this is (the endless loop repeats them).
+    let copy: Int
+    var focus: FocusState<String?>.Binding
     let onFocusEntry: (ContinueEntry) -> Void
     let onFocusRow: () -> Void
+    let onHold: (MediaItem, CGRect, ContinueEntry?) -> Void
     @EnvironmentObject private var router: TVRouter
+    @State private var hold = HoldFlag()
+    static func fid(_ copy: Int, _ row: String, _ key: String) -> String { "\(copy)|\(row)|\(key)" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -469,26 +522,30 @@ private struct HomeShelf: View {
                     switch row.shape {
                     case .landscape:
                         ForEach(row.entries) { e in
-                            Button { open(e) } label: { LandscapeCard(entry: e, isNew: row.id == "new") }
-                                .buttonStyle(HomeCard(radius: 16) { if $0 { onFocusEntry(e) } })
-                                .contextMenu { TitleMenu(item: e.item) }
+                            Button { if !hold.held { open(e) } } label: { LandscapeCard(entry: e, isNew: row.id == "new") }
+                                .buttonStyle(HomeCard(radius: 16, hold: hold, onHold: { onHold(e.item, $0, e) }) { if $0 { onFocusEntry(e) } })
+                                .focused(focus, equals: Self.fid(copy, row.id, e.id))
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     case .top10:
                         ForEach(Array(row.items.enumerated()), id: \.element.key) { i, item in
-                            Button { router.openDetail = item } label: { TopTenCard(rank: i + 1, item: item) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false) { if $0 { onFocusRow() } })
-                                .contextMenu { TitleMenu(item: item) }
+                            Button { if !hold.held { router.openDetail = item } } label: { TopTenCard(rank: i + 1, item: item) }
+                                .buttonStyle(HomeCard(radius: 16, scales: false, hold: hold, onHold: { onHold(item, $0, nil) }) { if $0 { onFocusRow() } })
+                                .focused(focus, equals: Self.fid(copy, row.id, item.key))
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     case .collection:
                         ForEach(row.collections) { c in
                             Button { if let f = c.films.first { router.openDetail = f } } label: { CascadeCard(collection: c) }
                                 .buttonStyle(HomeCard(radius: 16, scales: false) { if $0 { onFocusRow() } })
+                                .focused(focus, equals: Self.fid(copy, row.id, String(c.id)))
                         }
                     case .portrait:
                         ForEach(row.items, id: \.key) { item in
-                            Button { router.openDetail = item } label: { PortraitCard(item: item) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false) { if $0 { onFocusRow() } })
-                                .contextMenu { TitleMenu(item: item) }
+                            Button { if !hold.held { router.openDetail = item } } label: { PortraitCard(item: item) }
+                                .buttonStyle(HomeCard(radius: 16, scales: false, hold: hold, onHold: { onHold(item, $0, nil) }) { if $0 { onFocusRow() } })
+                                .focused(focus, equals: Self.fid(copy, row.id, item.key))
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     }
                 }
@@ -511,15 +568,34 @@ private struct HomeShelf: View {
 private struct HomeCard: ButtonStyle {
     var radius: CGFloat = 16
     var scales = true
+    var hold: HoldFlag? = nil
+    /// Held 480 ms (spec §4.4): the card's frame on screen, for the menu above it.
+    var onHold: ((CGRect) -> Void)? = nil
     var onFocus: (Bool) -> Void = { _ in }
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, radius: radius, scales: scales, onFocus: onFocus) }
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, radius: radius, scales: scales, hold: hold, onHold: onHold, onFocus: onFocus) }
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
         let radius: CGFloat, scales: Bool
+        let hold: HoldFlag?
+        let onHold: ((CGRect) -> Void)?
         let onFocus: (Bool) -> Void
         @Environment(\.isFocused) private var focused
+        @State private var timer: Task<Void, Never>?
+        @State private var frame = CGRect.zero
         var body: some View {
             configuration.label
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+                .onChange(of: configuration.isPressed) { _, down in
+                    timer?.cancel()
+                    guard down, let onHold, let hold else { return }
+                    hold.held = false
+                    timer = Task {
+                        try? await Task.sleep(for: .milliseconds(480))
+                        guard !Task.isCancelled else { return }
+                        hold.held = true
+                        onHold(frame)
+                    }
+                }
                 .environment(\.cardFocused, focused)
                 .scaleEffect(scales ? (configuration.isPressed ? 1.04 : focused ? 1.09 : 1) : 1)
                 .shadow(color: .black.opacity(scales ? (focused ? 0.65 : 0.45) : 0), radius: focused ? 30 : 13, y: focused ? 28 : 10)
@@ -651,7 +727,67 @@ private struct CascadeCard: View {
     }
 }
 
-/// The hold-Enter menu: Details, Trailer (only when one exists), Hide. (Phase 2 makes it the glass menu.)
+/// The hold menu (spec §4.4): a small glass menu above the card, grown from .6 on a spring. Details opens the
+/// title page (a show's page for an episode), Trailer when one exists, Hide removes the title from every row.
+private struct HoldMenu: View {
+    let item: MediaItem
+    let entry: ContinueEntry?
+    var focus: FocusState<String?>.Binding
+    let close: () -> Void
+    @EnvironmentObject private var router: TVRouter
+    @State private var hasTrailer = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            row("Details", "info.circle", "menu-details") { close(); router.openDetail = item }
+            if hasTrailer { row("Trailer", "play.rectangle", "menu-trailer") { close(); router.trailer = item } }
+            row("Hide", "eye.slash", "menu-hide") {
+                close()
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { HiddenTitles.shared.hide(item) }
+            }
+        }
+        .padding(12)
+        .frame(width: 340)
+        .modifier(MenuGlass())
+        .task {
+            focus.wrappedValue = "menu-details"
+            hasTrailer = await TrailerService.key(for: item) != nil
+        }
+    }
+
+    private func row(_ title: String, _ icon: String, _ id: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).font(.system(size: 24, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18).frame(height: 58)
+        }
+        .buttonStyle(MenuRow())
+        .focused(focus, equals: id)
+    }
+}
+
+private struct MenuGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(tvOS 26.0, *) { content.glassEffect(.regular.tint(V1.page.opacity(0.4)), in: .rect(cornerRadius: 24)) }
+        else { content.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24)) }
+    }
+}
+
+private struct MenuRow: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .foregroundStyle(V1.ink.opacity(focused ? 1 : 0.7))
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(focused ? 0.14 : 0)))
+                .scaleEffect(focused ? 1.03 : 1)
+                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: focused)
+        }
+    }
+}
+
+/// The system context menu, still used by other screens.
 struct TitleMenu: View {
     let item: MediaItem
     @EnvironmentObject private var router: TVRouter
