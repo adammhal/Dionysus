@@ -534,8 +534,6 @@ struct PlayerHost: View {
     @FocusState private var keyFocus: Int?
     @State private var sheetOpen = false
     @State private var tab = 0
-    /// The season shown in the Episodes tab (nil: the one playing).
-    @State private var epSeason: Int?
     @State private var tabDir = 1
     @FocusState private var sheetFocus: SheetFocus?
     @State private var picks = Picks()
@@ -915,7 +913,7 @@ struct PlayerHost: View {
     private func tabKind(_ i: Int) -> String { tabs[min(i, tabs.count - 1)] }
 
     private func openSheet(at t: Int? = nil) {
-        if let t { tab = t; epSeason = nil }
+        if let t { tab = t }
         poke()
         withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { sheetOpen = true }
         dots.sheetOpen = true; dots.chaptersTab = tabKind(tab) == "Chapters"; dots.liftTarget = liftFor(tab)
@@ -980,7 +978,6 @@ struct PlayerHost: View {
             }
             dots.chaptersTab = tabKind(tab) == "Chapters"
             if case .chapter(let c) = f { dots.focusChapter = c } else { dots.focusChapter = nil }
-            if case .season(let n) = f, n != shownSeason { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { epSeason = n } }
             dots.lastInput = Date()
         }
         .onExitCommand { closeSheet() }
@@ -1004,54 +1001,8 @@ struct PlayerHost: View {
         }
     }
 
-    private var shownSeason: Int { epSeason ?? session.request.season ?? 1 }
-
-    /// Every season as a chip, then the chosen season's episodes as picture cards; the one playing carries the
-    /// title's colour and a check. Choosing an episode plays it.
     private var episodesPane: some View {
-        let all = session.seasons.isEmpty ? [PlaySession.Season(number: session.request.season ?? 1, episodes: session.episodes)] : session.seasons
-        let sn = all.first { $0.number == shownSeason } ?? all.first
-        return VStack(alignment: .leading, spacing: 22) {
-            ScrollView(.horizontal) { HStack(spacing: 10) {
-                ForEach(all) { x in
-                    Button { epSeason = x.number } label: { Text("Season \(x.number)") }
-                        .buttonStyle(SeasonChip(on: x.number == shownSeason) {
-                            if x.number != shownSeason { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { epSeason = x.number } }
-                        })
-                        .focused($sheetFocus, equals: .season(x.number))
-                }
-            } }
-            .scrollClipDisabled()
-            .focusSection()
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) { LazyHStack(spacing: 24) {
-                    ForEach(Array((sn?.episodes ?? []).enumerated()), id: \.element.id) { i, e in
-                        let on = sn?.number == session.request.season && e.episodeNumber == session.request.episode
-                        Button { closeSheet(); session.play(episode: e.episodeNumber, season: sn?.number) } label: {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Art(url: tmdbURL(e.stillPath, "w300")).frame(width: 250, height: 141).clipShape(RoundedRectangle(cornerRadius: 12))
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 8) {
-                                        Text("E\(e.episodeNumber)").foregroundStyle(titleTint).monospacedDigit()
-                                        if on { Image(systemName: "checkmark").foregroundStyle(titleTint) }
-                                    }
-                                    Text(e.name).foregroundStyle(.white.opacity(on ? 1 : 0.85)).lineLimit(1)
-                                }.font(.system(size: 21, weight: .semibold))
-                            }
-                            .frame(width: 250, alignment: .leading)
-                        }
-                        .buttonStyle(ChapterPress())
-                        .focused($sheetFocus, equals: .episode(e.episodeNumber))
-                        .id(i)
-                    }
-                }
-                .padding(.vertical, 12) }
-                .scrollClipDisabled()
-                .onAppear { if let i = sn?.episodes.firstIndex(where: { $0.episodeNumber == session.request.episode }) { proxy.scrollTo(i, anchor: .leading) } }
-            }
-            .frame(width: 1680, alignment: .leading)
-            .focusSection()
-        }
+        EpisodesPane(session: session, focus: $sheetFocus, tint: titleTint, close: { closeSheet() })
     }
 
     private var chapterPane: some View {
@@ -1664,6 +1615,80 @@ enum Stall {
                 }
                 Thread.sleep(forTimeInterval: 0.1)
             }
+        }
+    }
+}
+
+
+/// The Episodes tab: a row of seasons, then the chosen season's episodes as picture cards. Moving across the seasons
+/// does nothing; clicking one slides the cards out and the new season's in from the side it lies on, once per click,
+/// however far the jump (Adam, 2026-12-13). Its own view with its own season, so the cards always redraw.
+private struct EpisodesPane: View {
+    @ObservedObject var session: PlaySession
+    var focus: FocusState<SheetFocus?>.Binding
+    let tint: Color
+    let close: () -> Void
+    @State private var season: Int?
+    @State private var dir = 1
+
+    private var all: [PlaySession.Season] {
+        session.seasons.isEmpty ? [PlaySession.Season(number: session.request.season ?? 1, episodes: session.episodes)] : session.seasons
+    }
+    private var shown: Int { season ?? session.request.season ?? 1 }
+
+    var body: some View {
+        let sn = all.first { $0.number == shown } ?? all.first
+        VStack(alignment: .leading, spacing: 22) {
+            ScrollView(.horizontal) { HStack(spacing: 10) {
+                ForEach(all) { x in
+                    Button {
+                        guard x.number != shown else { return }
+                        dir = x.number > shown ? 1 : -1
+                        withAnimation(.spring(response: 0.46, dampingFraction: 0.9)) { season = x.number }
+                    } label: { Text("Season \(x.number)") }
+                    .buttonStyle(ChipPill(on: x.number == shown, dim: false))
+                    .focused(focus, equals: .season(x.number))
+                }
+            } }
+            .scrollClipDisabled()
+            .focusSection()
+            ZStack(alignment: .topLeading) {
+                cards(sn)
+                    .id(shown)
+                    .transition(.asymmetric(insertion: .move(edge: dir > 0 ? .trailing : .leading).combined(with: .opacity),
+                                            removal: .move(edge: dir > 0 ? .leading : .trailing).combined(with: .opacity)))
+            }
+            .frame(width: 1680, alignment: .topLeading)
+            .focusSection()
+        }
+    }
+
+    private func cards(_ sn: PlaySession.Season?) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) { LazyHStack(spacing: 24) {
+                ForEach(Array((sn?.episodes ?? []).enumerated()), id: \.element.id) { i, e in
+                    let on = sn?.number == session.request.season && e.episodeNumber == session.request.episode
+                    Button { close(); session.play(episode: e.episodeNumber, season: sn?.number) } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Art(url: tmdbURL(e.stillPath, "w300")).frame(width: 250, height: 141).clipShape(RoundedRectangle(cornerRadius: 12))
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 8) {
+                                    Text("E\(e.episodeNumber)").foregroundStyle(tint).monospacedDigit()
+                                    if on { Image(systemName: "checkmark").foregroundStyle(tint) }
+                                }
+                                Text(e.name).foregroundStyle(.white.opacity(on ? 1 : 0.85)).lineLimit(1)
+                            }.font(.system(size: 21, weight: .semibold))
+                        }
+                        .frame(width: 250, alignment: .leading)
+                    }
+                    .buttonStyle(ChapterPress())
+                    .focused(focus, equals: .episode(e.episodeNumber))
+                    .id(i)
+                }
+            }
+            .padding(.vertical, 12) }
+            .scrollClipDisabled()
+            .onAppear { if let i = sn?.episodes.firstIndex(where: { $0.episodeNumber == session.request.episode }), sn?.number == session.request.season { proxy.scrollTo(i, anchor: .leading) } }
         }
     }
 }
