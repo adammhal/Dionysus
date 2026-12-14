@@ -12,7 +12,51 @@ enum TV {
 
 /// Images already loaded, kept in memory so a view built again draws them on its first frame.
 enum ArtMemo {
-    static let cache: NSCache<NSURL, UIImage> = { let c = NSCache<NSURL, UIImage>(); c.countLimit = 400; return c }()
+    /// Decoded and ready to draw (prepared off the main thread), kept by cost so a few hundred posters fit.
+    static let cache: NSCache<NSURL, UIImage> = {
+        let c = NSCache<NSURL, UIImage>(); c.countLimit = 600; c.totalCostLimit = 320 * 1024 * 1024; return c
+    }()
+    /// Downloaded bytes on disk, kept across launches (Adam, 2026-12-13: art fetched once is never fetched again).
+    private static let dir: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("art", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+    private static func file(_ url: URL) -> URL {
+        dir.appendingPathComponent(url.path.replacingOccurrences(of: "/", with: "_"))
+    }
+    /// A picture ready to draw: memory, then disk, then the network (three tries, the last at a smaller size).
+    /// Decoding happens here, in the background, never while a card is drawn.
+    static func load(_ url: URL) async -> UIImage? {
+        if let hit = cache.object(forKey: url as NSURL) { return hit }
+        let f = file(url)
+        var data = try? Data(contentsOf: f)
+        if data == nil {
+            let smaller = URL(string: url.absoluteString.replacingOccurrences(of: "/w500/", with: "/w342/").replacingOccurrences(of: "/original/", with: "/w1280/"))
+            for (i, u) in [url, url, smaller ?? url].enumerated() {
+                if i > 0 { try? await Task.sleep(for: .milliseconds(600 * i)) }
+                if Task.isCancelled { return nil }
+                if let (d, resp) = try? await URLSession.shared.data(from: u), (resp as? HTTPURLResponse)?.statusCode == 200 { data = d; break }
+            }
+            if let data { try? data.write(to: f) }
+        }
+        guard let data else { return nil }
+        let ui = await Task.detached(priority: .utility) { UIImage(data: data)?.preparingForDisplay() }.value
+        if let ui { cache.setObject(ui, forKey: url as NSURL, cost: Int(ui.size.width * ui.size.height * ui.scale * ui.scale * 4)) }
+        return ui
+    }
+    /// Fetches a batch quietly in the background, a few at a time (Home's rows, nearest first).
+    static func warm(_ urls: [URL]) {
+        Task.detached(priority: .utility) {
+            await withTaskGroup(of: Void.self) { g in
+                var it = urls.makeIterator(), running = 0
+                while let u = it.next() {
+                    if running >= 4 { await g.next(); running -= 1 }
+                    g.addTask { _ = await ArtMemo.load(u) }; running += 1
+                }
+            }
+        }
+    }
 }
 
 /// Remote art that fades in once it has loaded. Art loaded before appears at once, with no fade: a lifted still,
@@ -36,6 +80,8 @@ struct Art: View {
         }
         .task(id: near ? url : nil) {
             guard near, let url, ArtMemo.cache.object(forKey: url as NSURL) == nil else { return }
+            if let ui = await ArtMemo.load(url) { withAnimation(.easeOut(duration: 0.3)) { image = ui; shown = url } }
+            return
             // a picture must always arrive (Home Alone's never did: one failed request, never asked again): three
             // tries, the last at a smaller size
             let smaller = URL(string: url.absoluteString.replacingOccurrences(of: "/w500/", with: "/w342/").replacingOccurrences(of: "/original/", with: "/w1280/"))

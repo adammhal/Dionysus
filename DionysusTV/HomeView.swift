@@ -324,6 +324,14 @@ struct HomeView: View {
             .task {
                 Stall.watch()
                 await model.load()
+                // every picture on Home fetched and decoded in the background, nearest rows first (kept on disk)
+                ArtMemo.warm(model.rows.flatMap { row -> [URL] in
+                    switch row.shape {
+                    case .landscape: return row.entries.compactMap { tmdbURL($0.item.backdropPath, "w780") }
+                    case .collection: return row.collections.flatMap { c in [tmdbURL(c.poster ?? c.films.first?.posterPath, "w342")] + c.films.prefix(2).map { tmdbURL($0.posterPath, "w342") } }.compactMap { $0 }
+                    default: return row.items.compactMap { tmdbURL($0.posterPath, "w500") }
+                    }
+                })
                 // every colour resolved before it draws (spec §1.4)
                 for e in model.continueItems.prefix(8) { _ = await Accent.of(e.item); _ = await Accent.ofArt(e.item) }
                 #if DEBUG
@@ -581,10 +589,13 @@ private struct HomeShelf: View, Equatable {
         }
         .focusSection()
         // pictures download once the row is within about a screen (the first pass is built whole)
-        .onScrollVisibilityChange(threshold: 0.001) { v in if v { near = true } }
+        .onScrollVisibilityChange(threshold: 0.001) { v in if v { near = true }; onScreen = v }
         .environment(\.artNear, near)
+        .environment(\.rowOnScreen, onScreen)
     }
     @State private var near = false
+    /// Only rows on screen report card rects to the field: all sixteen did it every scroll frame.
+    @State private var onScreen = false
 
     /// Enter on an episode card plays it; on a film or a show it opens the title page (spec §4.3).
     private func open(_ e: ContinueEntry) {
@@ -614,13 +625,16 @@ private struct HomeCard: ButtonStyle {
         let onFocus: (Bool) -> Void
         @Environment(\.isFocused) private var focused
         @Environment(\.homeStage) private var stage
+        @Environment(\.rowOnScreen) private var onScreen
         @State private var timer: Task<Void, Never>?
         @State private var frame = CGRect.zero
         var body: some View {
             configuration.label
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
                     frame = f
-                    if let fid { stage?.frames[fid] = f; stage?.text["card|" + fid] = f.insetBy(dx: -4, dy: -4) }
+                    guard let fid else { return }
+                    if onScreen || focused { stage?.frames[fid] = f; stage?.text["card|" + fid] = f.insetBy(dx: -4, dy: -4) }
+                    else if stage?.text["card|" + fid] != nil { stage?.frames[fid] = nil; stage?.text["card|" + fid] = nil }
                 }
                 .onDisappear { if let fid { stage?.frames[fid] = nil; stage?.text["card|" + fid] = nil } }
                 .onChange(of: configuration.isPressed) { _, down in
@@ -955,3 +969,7 @@ private struct HeroBlockLayer: View {
             .animation(.smooth(duration: 0.3), value: hf.depth)
     }
 }
+
+
+private struct RowOnScreenKey: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues { var rowOnScreen: Bool { get { self[RowOnScreenKey.self] } set { self[RowOnScreenKey.self] = newValue } } }
