@@ -1,0 +1,460 @@
+import SwiftUI
+import QuartzCore
+
+// Form (Home spec §6, v1.7 items 1–6): a title opens out of its card. The card breaks into dots, the dots fly on
+// curves and build the title's logo where it sits on the page, Home dims under it, the page fades in, and the real
+// logo takes over from the dots. Back reverses it into the card. Titles open as a layer over the tabs (not a
+// navigation push) so Home is really there to dim, and the stack of pages crossfades in place.
+
+@MainActor @Observable
+final class FormState {
+    static let shared = FormState()
+
+    struct Entry: Identifiable, Equatable {
+        let id = UUID()
+        let item: MediaItem
+        static func == (a: Entry, b: Entry) -> Bool { a.id == b.id }
+    }
+    enum Phase { case idle, opening, open, closing }
+
+    private(set) var stack: [Entry] = []
+    private(set) var phase: Phase = .idle
+    /// Open progress, 0 to 1 (spec p). Closing runs its own q, 0 to 1.
+    private(set) var p: Double = 1
+    private(set) var q: Double = 0
+    /// The card the title came out of: hidden while its dots are elsewhere.
+    private(set) var hiddenFid: String?
+
+    // read every frame by the dots, never observed
+    @ObservationIgnored var lastCard: (fid: String, rect: CGRect)?
+    @ObservationIgnored var cardRects: [String: CGRect] = [:]
+    @ObservationIgnored private(set) var dots: [FormDot] = []
+    @ObservationIgnored private var dimStart = 1.0
+    @ObservationIgnored private var dir = 1.0
+    @ObservationIgnored private var speed = 1.0
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var last: CFTimeInterval = 0
+    @ObservationIgnored private var dotsTask: Task<Void, Never>?
+
+    var isOpen: Bool { !stack.isEmpty }
+    var animating: Bool { phase == .opening || phase == .closing }
+
+    // MARK: open, back, close
+
+    func open(_ item: MediaItem) {
+        switch phase {
+        case .open:
+            // from a row inside a title page: the page swaps in place with a crossfade (spec §6.5)
+            withAnimation(.easeInOut(duration: 0.4)) { stack.append(Entry(item: item)) }
+            return
+        case .opening:
+            return
+        case .closing:
+            // Enter during a close cuts it short; Home goes on from where it is
+            dimStart = homeAlpha
+            finishClose()
+        case .idle:
+            dimStart = 1
+        }
+        let card = lastCard
+        hiddenFid = card?.fid
+        stack = [Entry(item: item)]
+        dots = []
+        p = 0; dir = 1; speed = 1
+        phase = .opening
+        guard let c = card else { start(); return }
+        cardRects[c.fid] = c.rect; lastCardRect = c.rect
+        if let t = FormLogo.ready(item) { dots = makeDots(t, item: item, from: c.rect); start(); return }
+        // not made yet: the clock waits for the dots up to 300 ms (the card is still there), then goes anyway
+        dotsTask?.cancel()
+        dotsTask = Task { [weak self] in
+            let t0 = Date()
+            let made = Task { await FormLogo.target(for: item) }
+            while FormLogo.ready(item) == nil, Date().timeIntervalSince(t0) < 0.3 { try? await Task.sleep(for: .milliseconds(20)) }
+            guard let self, !Task.isCancelled, self.phase == .opening else { return }
+            if let t = FormLogo.ready(item) { self.dots = self.makeDots(t, item: item, from: c.rect) }
+            self.start()
+            if self.dots.isEmpty {
+                let t = await made.value
+                // late: only if the dots can still make the flight
+                if !Task.isCancelled, self.phase == .opening, self.p < 0.3 { self.dots = self.makeDots(t, item: item, from: c.rect) }
+            }
+        }
+    }
+
+    /// Back from the top page.
+    func back() {
+        if stack.count > 1 {
+            withAnimation(.easeInOut(duration: 0.4)) { _ = stack.popLast() }
+            return
+        }
+        switch phase {
+        case .opening:
+            // reverses from this exact frame
+            dir = -1
+        case .open:
+            q = 0; dir = 1; speed = 1
+            phase = .closing
+            start()
+        default: break
+        }
+    }
+
+    /// An arrow during the close: Home already has input; the close finishes in about .6 s.
+    func hurry() { if phase == .closing { speed = 1 / 0.32 } }
+
+    private func finishClose() {
+        stack = []; dots = []; hiddenFid = nil
+        phase = .idle; p = 1; q = 0
+        stop()
+    }
+
+    // MARK: the clock
+
+    private func start() {
+        last = 0
+        guard link == nil else { return }
+        let l = CADisplayLink(target: Ticker(self), selector: #selector(Ticker.tick(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+    private func stop() { link?.invalidate(); link = nil }
+
+    fileprivate func tick(_ t: CFTimeInterval) {
+        defer { last = t }
+        guard last > 0 else { return }
+        let dt = min(1.0 / 20, t - last)
+        switch phase {
+        case .opening:
+            p = min(1, max(0, p + dir * dt / 1.5))
+            if p >= 1 { phase = .open; stop() }
+            if p <= 0, dir < 0 { finishClose() }
+        case .closing:
+            q = min(1, q + speed * dt / 1.9)
+            if q >= 1 { finishClose() }
+        default: stop()
+        }
+    }
+
+    // MARK: what each part shows
+
+    /// Home under the page (spec §6.1, §6.2): dims to .28, hidden once the page is opaque; comes back on close.
+    var homeAlpha: Double {
+        switch phase {
+        case .idle: return 1
+        case .opening: return p >= 0.8 ? 0 : dimStart + (0.28 - dimStart) * ramp(p, 0.12, 0.40)
+        case .open: return 0
+        case .closing: return q < 0.26 ? 0 : 0.28 + 0.72 * ramp(q, 0.26, 0.70)
+        }
+    }
+    /// The page as a whole.
+    var pageAlpha: Double {
+        switch phase {
+        case .opening: return ease(ramp(p, 0.46, 0.80))
+        case .closing: return 1 - ease(ramp(q, 0.36, 0.72))
+        default: return 1
+        }
+    }
+    enum Part { case logo, meta, keys, overview, ratings, sections }
+    func alpha(_ part: Part) -> Double {
+        switch phase {
+        case .opening:
+            switch part {
+            case .logo: return dots.isEmpty ? ramp(p, 0.62, 0.86) : ramp(p, 0.78, 0.96)
+            case .meta: return ramp(p, 0.70, 0.84)
+            case .keys: return ramp(p, 0.74, 0.88)
+            case .overview: return ramp(p, 0.78, 0.92)
+            case .ratings: return ramp(p, 0.82, 0.96)
+            case .sections: return ramp(p, 0.86, 1.0)
+            }
+        case .closing:
+            switch part {
+            case .logo: return 1 - ramp(q, 0.12, 0.26)
+            case .meta: return 1 - ramp(q, 0.0, 0.12)
+            case .keys: return 1 - ramp(q, 0.05, 0.17)
+            case .overview: return 1 - ramp(q, 0.10, 0.22)
+            case .ratings: return 1 - ramp(q, 0.15, 0.30)
+            case .sections: return 1 - ramp(q, 0.0, 0.14)
+            }
+        default: return 1
+        }
+    }
+    /// The card the dots came from: fades out as it breaks, in as they land.
+    var cardAlpha: Double {
+        switch phase {
+        case .opening: return 1 - ramp(p, 0, 0.12)
+        case .open: return 0
+        case .closing: return ramp(q, 0.74, 0.96)
+        case .idle: return 1
+        }
+    }
+    /// Home takes input again once the close has started.
+    var homeLive: Bool { phase == .idle || phase == .closing }
+
+    // MARK: the dots
+
+    private func makeDots(_ logo: FormLogo.Target, item: MediaItem, from card: CGRect) -> [FormDot] {
+        var rng = SeededRandom(seed: UInt64(abs(item.id)) &+ 7)
+        return logo.points.map { t in
+            let o = CGPoint(x: card.minX + CGFloat(rng.next()) * card.width, y: card.minY + CGFloat(rng.next()) * card.height)
+            return FormDot(origin: o, target: t.point, colour: t.colour,
+                           delay: 0.04 + rng.next() * 0.26, bend: (rng.next() - 0.5) * 0.7, size: 2.2 + rng.next() * 1.2)
+        }
+    }
+
+    /// Where each dot is now, and how visible. Positions are in screen points.
+    func dotState(_ d: FormDot) -> (CGPoint, Double)? {
+        switch phase {
+        case .opening, .open:
+            let pp = phase == .open ? 1 : p
+            let span = 0.45
+            let t = ease(min(1, max(0, (pp - d.delay) / span)))
+            let a = ramp(pp, 0, 0.06) * (1 - ramp(pp, 0.80, 0.96))
+            guard a > 0.001 else { return nil }
+            return (curve(d.origin, d.target, d.bend, t), a)
+        case .closing:
+            let card = hiddenFid.flatMap { cardRects[$0] }
+            // the dots follow the card's live place if Home's rows moved
+            let home: CGPoint
+            if let c = card, let first = lastCardRect {
+                home = CGPoint(x: c.minX + (d.origin.x - first.minX) / max(1, first.width) * c.width,
+                               y: c.minY + (d.origin.y - first.minY) / max(1, first.height) * c.height)
+            } else { home = d.origin }
+            let t = ease(min(1, max(0, (q - 0.26 - (d.delay - 0.04) * 0.6) / 0.40)))
+            let a = ramp(q, 0.12, 0.26) * (1 - ramp(q, 0.80, 0.96))
+            guard a > 0.001 else { return nil }
+            return (curve(d.target, home, -d.bend, t), a)
+        case .idle: return nil
+        }
+    }
+    @ObservationIgnored var lastCardRect: CGRect?
+
+    private func curve(_ a: CGPoint, _ b: CGPoint, _ bend: Double, _ t: Double) -> CGPoint {
+        let mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2
+        let dx = b.x - a.x, dy = b.y - a.y
+        let c = CGPoint(x: mx - dy * bend, y: my + dx * bend)
+        let u = 1 - t
+        return CGPoint(x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y)
+    }
+}
+
+private final class Ticker: NSObject {
+    weak var owner: FormState?
+    init(_ o: FormState) { owner = o }
+    @MainActor @objc func tick(_ l: CADisplayLink) { owner?.tick(l.timestamp) }
+}
+
+struct FormDot { let origin: CGPoint; let target: CGPoint; let colour: Color; let delay: Double; let bend: Double; let size: Double }
+
+func ramp(_ x: Double, _ a: Double, _ b: Double) -> Double { min(1, max(0, (x - a) / (b - a))) }
+func ease(_ t: Double) -> Double { t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2 }
+
+struct SeededRandom {
+    var s: UInt64
+    init(seed: UInt64) { s = seed == 0 ? 0x9E3779B97F4A7C15 : seed }
+    mutating func next() -> Double { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return Double(s % 1_000_000) / 1_000_000 }
+}
+
+// MARK: - The logo the dots build
+
+/// Where the logo sits on the title page (v1.9 board: a 560 x 180 slot at 120, 170, bottom left), and points on
+/// it with the colour of the pixel each one lands on. Dark strokes are lifted to OKLCH L .66 (spec §6.1).
+enum FormLogo {
+    struct Point { let point: CGPoint; let colour: Color }
+    struct Target { let rect: CGRect; let points: [Point] }
+    static let slot = CGRect(x: 120, y: 170, width: 560, height: 180)
+
+    /// Made once per title, while focus rests on its card, so the dots are ready the moment it opens.
+    @MainActor private static var cache: [String: Target] = [:]
+    @MainActor private static var making: [String: Task<Target, Never>] = [:]
+    @MainActor static func prefetch(_ item: MediaItem) { _ = task(item) }
+    @MainActor static func ready(_ item: MediaItem) -> Target? { cache[item.key] }
+    @MainActor static func target(for item: MediaItem) async -> Target { if let t = cache[item.key] { return t }; return await task(item).value }
+    @MainActor private static func task(_ item: MediaItem) -> Task<Target, Never> {
+        if let t = making[item.key] { return t }
+        let t = Task { @MainActor in
+            let v = await make(item)
+            cache[item.key] = v
+            return v
+        }
+        making[item.key] = t
+        return t
+    }
+
+    @MainActor private static func make(_ item: MediaItem) async -> Target {
+        let extras = await MediaDetailsService.shared.extras(for: item)
+        if let url = extras.logoPath.flatMap({ tmdbURL($0, "w780") }), let img = await ArtMemo.load(url), let cg = img.cgImage {
+            let w = CGFloat(cg.width), h = CGFloat(cg.height)
+            let k = min(slot.width / w, slot.height / h)
+            let rect = CGRect(x: slot.minX, y: slot.maxY - h * k, width: w * k, height: h * k)
+            return Target(rect: rect, points: await Task.detached(priority: .userInitiated) { sample(cg, in: rect) }.value)
+        }
+        // no logo: the name in big type, as TitleMark draws it
+        let rect = CGRect(x: slot.minX, y: slot.maxY - 110, width: slot.width, height: 110)
+        guard let cg = renderName(item.title, size: rect.size) else { return Target(rect: rect, points: []) }
+        return Target(rect: rect, points: await Task.detached(priority: .userInitiated) { sample(cg, in: rect) }.value)
+    }
+
+    @MainActor private static func renderName(_ s: String, size: CGSize) -> CGImage? {
+        let r = UIGraphicsImageRenderer(size: size)
+        let img = r.image { _ in
+            var pt: CGFloat = 84
+            var attrs: [NSAttributedString.Key: Any] = [:]
+            repeat {
+                attrs = [.font: UIFont.systemFont(ofSize: pt, weight: .bold), .foregroundColor: UIColor(red: 244 / 255, green: 239 / 255, blue: 230 / 255, alpha: 1)]
+                if (s as NSString).size(withAttributes: attrs).width <= size.width || pt < 40 { break }
+                pt -= 4
+            } while true
+            let h = (s as NSString).size(withAttributes: attrs).height
+            (s as NSString).draw(at: CGPoint(x: 0, y: size.height - h), withAttributes: attrs)
+        }
+        return img.cgImage
+    }
+
+    nonisolated static func sample(_ cg: CGImage, in rect: CGRect) -> [Point] {
+        var step: CGFloat = 6
+        var out: [Point] = []
+        for _ in 0..<3 {
+            out = grid(cg, rect: rect, step: step)
+            if out.count <= 1400 { break }
+            step += 2
+        }
+        return out
+    }
+
+    nonisolated private static func grid(_ cg: CGImage, rect: CGRect, step: CGFloat) -> [Point] {
+        let cols = max(1, Int(rect.width / step)), rows = max(1, Int(rect.height / step))
+        var px = [UInt8](repeating: 0, count: cols * rows * 4)
+        guard let ctx = CGContext(data: &px, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: cols * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cols, height: rows))
+        var out: [Point] = []
+        for y in 0..<rows {
+            for x in 0..<cols {
+                let i = (y * cols + x) * 4
+                let a = Double(px[i + 3]) / 255
+                guard a > 0.5 else { continue }
+                // un-premultiply, then lift dark strokes so they read on the black page
+                var r = Double(px[i]) / a, g = Double(px[i + 1]) / a, b = Double(px[i + 2]) / a
+                var (L, A, B) = OK.lab(r, g, b)
+                if L < 0.66 { L = 0.66 }
+                let lin = OK.rgb(L, A, B)
+                r = OK.srgb(min(1, max(0, lin.0))); g = OK.srgb(min(1, max(0, lin.1))); b = OK.srgb(min(1, max(0, lin.2)))
+                // CGContext rows run bottom-up
+                let pt = CGPoint(x: rect.minX + (CGFloat(x) + 0.5) * step, y: rect.minY + (CGFloat(rows - 1 - y) + 0.5) * step)
+                out.append(Point(point: pt, colour: Color(red: r / 255, green: g / 255, blue: b / 255)))
+            }
+        }
+        return out
+    }
+}
+
+// MARK: - The layer
+
+/// The title pages, over the tabs. Each page keeps its state under the one above it.
+struct FormHost: View {
+    @State private var form = FormState.shared
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(form.stack) { e in
+                let top = e.id == form.stack.last?.id
+                TitleView(item: e.item)
+                    .environment(\.formTop, top)
+                    .environment(\.formBack, { FormState.shared.back() })
+                    .environment(\.fieldsPaused, !top)
+                    .opacity(top ? 1 : 0)
+                    .disabled(!top || form.phase == .closing)
+                    .modifier(PageFade(top: top))
+            }
+            if form.animating { FormDots() }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// The page's own fade in and out; only the top page reads the clock.
+private struct PageFade: ViewModifier {
+    let top: Bool
+    func body(content: Content) -> some View {
+        if top { content.modifier(PageFadeLive()) } else { content }
+    }
+}
+private struct PageFadeLive: ViewModifier {
+    @State private var form = FormState.shared
+    func body(content: Content) -> some View { content.opacity(form.pageAlpha) }
+}
+
+private struct FormDots: View {
+    var body: some View {
+        TimelineView(.animation) { _ in
+            Canvas { ctx, _ in
+                let f = FormState.shared
+                for d in f.dots {
+                    guard let (pt, a) = f.dotState(d) else { continue }
+                    ctx.opacity = a
+                    ctx.fill(Path(ellipseIn: CGRect(x: pt.x - d.size / 2, y: pt.y - d.size / 2, width: d.size, height: d.size)), with: .color(d.colour))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - Hooks for the page and the cards
+
+private struct FormTopKey: EnvironmentKey { static let defaultValue = false }
+private struct FormBackKey: EnvironmentKey { static let defaultValue: (() -> Void)? = nil }
+extension EnvironmentValues {
+    var formTop: Bool { get { self[FormTopKey.self] } set { self[FormTopKey.self] = newValue } }
+    var formBack: (() -> Void)? { get { self[FormBackKey.self] } set { self[FormBackKey.self] = newValue } }
+}
+
+/// A part of the title page: fades on the Form timeline while it is the page being opened or closed.
+struct FormPart: ViewModifier {
+    let part: FormState.Part
+    @Environment(\.formTop) private var top
+    func body(content: Content) -> some View {
+        if top { content.modifier(Live(part: part)) } else { content }
+    }
+    private struct Live: ViewModifier {
+        let part: FormState.Part
+        @State private var form = FormState.shared
+        func body(content: Content) -> some View { content.opacity(form.alpha(part)) }
+    }
+}
+extension View { func formPart(_ p: FormState.Part) -> some View { modifier(FormPart(part: p)) } }
+
+/// Home under the pages: dims, hides, and comes back with the close.
+struct FormDim: ViewModifier {
+    @State private var form = FormState.shared
+    func body(content: Content) -> some View {
+        content
+            .opacity(form.homeAlpha)
+            .disabled(!form.homeLive)
+            .onMoveCommand { _ in form.hurry() }
+    }
+}
+
+/// A card that a title can open out of. Reports where it is, and hides while its dots are away.
+struct FormCard: ViewModifier {
+    let fid: String?
+    let focused: Bool
+    let frame: CGRect
+    @State private var form = FormState.shared
+    func body(content: Content) -> some View {
+        content
+            .opacity(fid != nil && form.hiddenFid == fid ? form.cardAlpha : 1)
+            .onChange(of: focused, initial: true) { _, f in
+                guard let fid else { return }
+                if f { form.lastCard = (fid, frame); form.lastCardRect = frame }
+                else if form.lastCard?.fid == fid, form.phase == .idle { form.lastCard = nil }
+            }
+            .onChange(of: frame) { _, r in
+                guard let fid else { return }
+                if focused { form.lastCard = (fid, r); if form.phase == .idle { form.lastCardRect = r } }
+                if form.hiddenFid == fid { form.cardRects[fid] = r }
+            }
+    }
+}

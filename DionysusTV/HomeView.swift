@@ -338,11 +338,6 @@ struct HomeView: View {
                 if let y = router.homeScrollY { scroll.scrollTo(y: y) }
                 #endif
             }
-            .onChange(of: router.openDetail) { _, newValue in
-                guard let newValue else { return }
-                path.append(newValue)
-                router.openDetail = nil
-            }
         }
     }
 }
@@ -637,6 +632,7 @@ private struct HomeCard: ButtonStyle {
                     else if stage?.text["card|" + fid] != nil { stage?.frames[fid] = nil; stage?.text["card|" + fid] = nil }
                 }
                 .onDisappear { if let fid { stage?.frames[fid] = nil; stage?.text["card|" + fid] = nil } }
+                .modifier(FormCard(fid: fid, focused: focused, frame: frame))
                 .onChange(of: configuration.isPressed) { _, down in
                     timer?.cancel()
                     guard down, let onHold, let hold else { return }
@@ -913,6 +909,8 @@ final class HomeFocus: ObservableObject {
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled, self?.art?.key != item.key else { return }
             self?.art = item
+            // Form: the logo's dots made while focus rests here, so the title opens out of the card at once
+            FormLogo.prefetch(item)
         }
     }
     func hero(_ entries: [ContinueEntry]) -> ContinueEntry? { entries.first { $0.id == heroID } ?? entries.first }

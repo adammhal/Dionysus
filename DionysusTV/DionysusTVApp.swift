@@ -153,6 +153,24 @@ final class TVRouter: ObservableObject {
                 }
             }
         }
+        // -formDemo movie:<id>: Home, then the title opens out of a stand-in card, holds, and closes (Form)
+        if let v = value("-formDemo") {
+            let p = v.split(separator: ":").map(String.init)
+            if p.count >= 2, let id = Int(p[1]) {
+                Task {
+                    guard let item = await self.item(kind: p[0], id: id) else { return }
+                    FormLogo.prefetch(item)
+                    try? await Task.sleep(for: .seconds(6))
+                    let r = CGRect(x: 120, y: 690, width: 248, height: 372)
+                    FormState.shared.lastCard = ("demo", r); FormState.shared.lastCardRect = r
+                    log("form: open")
+                    FormState.shared.open(item)
+                    try? await Task.sleep(for: .seconds(5))
+                    log("form: back")
+                    FormState.shared.back()
+                }
+            }
+        }
         if let d = value("-detail") {
             let parts = d.split(separator: ":")
             if parts.count == 2, let id = Int(parts[1]) {
@@ -169,11 +187,22 @@ struct TVRootView: View {
 
     var body: some View {
         ZStack {
-        tabs
+        ZStack {
+            tabs
+                // Form (Home spec §6): Home dims under an opening title and comes back with the close
+                .modifier(FormDim())
+            FormHost()
+        }
             // under the player the page stays on screen (its dots fly into the sphere and back), but out of reach
             .disabled(router.play != nil)
             .opacity(router.pageAway ? 0 : 1)
             .environment(\.fieldsPaused, router.pageAway)
+            // every title opens with Form, from any tab
+            .onChange(of: router.openDetail) { _, item in
+                guard let item else { return }
+                FormState.shared.open(item)
+                router.openDetail = nil
+            }
         if let p = router.play {
             // a layer over the page, not a cover: the page is really there while the dots leave and come home
             PlayerHost(request: p, origin: router.playOrigin, close: {

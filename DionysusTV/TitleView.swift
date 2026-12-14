@@ -92,6 +92,7 @@ struct TitleView: View {
     @State private var video: TitleInfo.Video?
     @State private var review: TitleInfo.Review?
     @State private var artTint = Theme.lamp
+    @Environment(\.formBack) private var formBack
     @State private var ratings = Ratings()
     @State private var mine: Int?
     private var inSections: Bool { sfocus != nil }
@@ -150,6 +151,7 @@ struct TitleView: View {
                 // v1.9 item 2: the chips leave with the title text (up 80, fade) for the wheel and the sections
                 let away = inSeasons || inSections
                 RatingChips(ratings: ratings, mine: mine)
+                    .formPart(.ratings)
                     .frame(width: g.size.width - 96, alignment: .trailing)
                     .offset(y: 64 + (away ? -80 : 0))
                     .opacity(away ? 0 : 1)
@@ -168,6 +170,9 @@ struct TitleView: View {
             .coordinateSpace(name: "stage")
         }
         .ignoresSafeArea()
+        // the page is the whole screen, wherever its container placed it (the tab and navigation containers inset
+        // it by 160 x 150 and cut the art off, 2026-12-14)
+        .modifier(PinToScreen())
         .toolbar(.hidden, for: .tabBar)
         .fullScreenCover(item: $picking) { req in
             SourcePick(request: req, chosen: chosen[pickKey(req.season, req.episode)]?.id) { t in
@@ -233,7 +238,7 @@ struct TitleView: View {
             stage.focused = f; moved(f)
         }
         // Back from the seasons returns to the show; Back from the show leaves it
-        .onExitCommand(perform: lift != nil ? { closeEpisode() } : inSections ? { focus = playable ? .resume : .sources } : panel ? { pageTask?.cancel(); withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : nil)
+        .onExitCommand(perform: lift != nil ? { closeEpisode() } : inSections ? { focus = playable ? .resume : .sources } : panel ? { pageTask?.cancel(); withAnimation(.bouncy(duration: 0.45)) { panel = false }; focus = .resume } : inSeasons ? { leaveSeasons() } : formBack)
         .onChange(of: panel) { _, open in if open { openPanel() } }
         .onChange(of: inSeasons) { _, s in if s { stage.text["meta"] = nil; stage.text["overview"] = nil } }
     }
@@ -264,6 +269,7 @@ struct TitleView: View {
         VStack(alignment: .leading, spacing: 0) {
             TitleMark(item: model.item, maxWidth: 560, maxHeight: 180)
                 .frame(width: 560, height: 180, alignment: .bottomLeading)
+                .formPart(.logo)
             HStack(spacing: 18) {
                 if let note = releaseNote {
                     Text(note).font(.system(size: 24, weight: .semibold)).foregroundStyle(tint)
@@ -273,6 +279,7 @@ struct TitleView: View {
             }
             .lineLimit(1)
             .frame(height: 36, alignment: .leading)
+            .formPart(.meta)
             .padding(.top, 22)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["meta"] = $0 }
             V1ActionRow(label: resumeLabel, tint: tint, art: artTint, panel: $panel, sources: panelSources,
@@ -282,9 +289,11 @@ struct TitleView: View {
                         openSources: { picking = sourcesFor(season: resumeSeason, index: spot[resumeSeason] ?? 0) },
                         meter: meter, icons: icons,
                         focus: $focus, stage: stage)
+            .formPart(.keys)
             .padding(.top, 28)
             Text(model.item.underlyingMedia.overview).font(.system(size: 24)).lineSpacing(4).foregroundStyle(V1.ink2).lineLimit(3)
                 .frame(width: 820, alignment: .topLeading)
+                .formPart(.overview)
                 .padding(.top, 30)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.text["overview"] = $0 }
         }
@@ -304,6 +313,7 @@ struct TitleView: View {
                 TitleSections(item: model.item, info: info, tint: tint, focus: $sfocus, stage: stage,
                               openTitle: { router.openDetail = $0 }, playVideo: { video = $0 }, openReview: { review = $0 },
                               onTop: { n, y in if tops[n] != y { tops[n] = y } })
+                    .formPart(.sections)
             }
             .coordinateSpace(name: "titlepage")
             .offset(y: pageShift)
@@ -1082,6 +1092,23 @@ struct V1ActionStyle: ButtonStyle {
                 .scaleEffect(configuration.isPressed ? 1.04 : (focused ? 1.1 : 1))
                 .animation(V1.spatial, value: focused)
         }
+    }
+}
+
+/// Lays a view out at the screen's size and cancels wherever its parent put it, so it always covers the screen.
+struct PinToScreen: ViewModifier {
+    @State private var origin: CGPoint = .zero
+    func body(content: Content) -> some View {
+        let screen = UIScreen.main.bounds.size
+        ZStack(alignment: .topLeading) {
+            // measured on a sibling that does not move, so the correction never feeds back into itself
+            Color.clear
+                .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin = $0 }
+            content
+                .frame(width: screen.width, height: screen.height, alignment: .topLeading)
+                .offset(x: -origin.x, y: -origin.y)
+        }
+        .ignoresSafeArea()
     }
 }
 

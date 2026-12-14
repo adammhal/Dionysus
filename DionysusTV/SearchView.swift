@@ -54,11 +54,6 @@ struct SearchView: View {
             .navigationDestination(for: MediaItem.self) { TitleView(item: $0) }
             .searchable(text: $router.searchText, prompt: "A title, or an episode")
             .task(id: router.searchText) { await model.run(router.searchText) }
-            .onChange(of: router.openDetail) { _, newValue in
-                guard let newValue else { return }
-                path.append(newValue)
-                router.openDetail = nil
-            }
         }
     }
 }
