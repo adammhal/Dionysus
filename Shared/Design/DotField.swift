@@ -93,7 +93,9 @@ final class DotField {
         if let p = prev { prevPaths = [Path](repeating: Path(), count: p.tones.count * 17) } else { prevPaths = [] }
         let W = Float(size.width), Hh = Float(size.height)
         clearFade = settled ? min(1, clearFade + dt / 0.4) : max(0, clearFade - dt / 0.15)
-        let C = clear.map { (Float($0.minX), Float($0.minY), Float($0.maxX), Float($0.maxY)) }
+        // only the quiet zones on screen (rows loaded off screen kept theirs in the list), so each dot checks a few
+        let screen = CGRect(origin: .zero, size: size).insetBy(dx: -40, dy: -40)
+        let C = clear.filter { $0.intersects(screen) }.map { (Float($0.minX), Float($0.minY), Float($0.maxX), Float($0.maxY)) }
         for i in dots.indices {
             var p = dots[i]
             let hx = p.bx + sinf(p.by * 0.011 + t * 0.5 + p.ph) * 2.2, hy = p.by + cosf(p.bx * 0.009 + t * 0.42 + p.ph) * 2.2
@@ -179,6 +181,9 @@ final class FieldStage {
     var pointer: CGPoint?
     var quiet: CGRect?
     var mask: PersonMask?
+    /// Set to log the field's frame rate every few seconds ("[dion] fps: <name> 58").
+    var name: String?
+    var lastLog = Date.distantPast
     /// The field drawn for this stage, so a hand-off can read its dots.
     weak var field: DotField?
     /// The page's dots, where they are now (screen points).
@@ -225,6 +230,10 @@ struct DotFieldView: View {
                 field.spacing = spacing; field.clearReach = clearReach; field.clearFloor = clearFloor; field.reach = reach
                 field.pointer = stage.pointer; field.quiet = stage.quiet; field.mask = stage.mask
                 field.step(to: tl.date, focus: stage.focusRect(at: tl.date))
+                if let n = stage.name, tl.date.timeIntervalSince(stage.lastLog) > 4 {
+                    stage.lastLog = tl.date
+                    FileHandle.standardError.write(Data("[dion] fps: \(n) \(Int(field.fps)), \(field.count) dots, \(stage.text.count) quiet zones\n".utf8))
+                }
                 field.draw(in: &ctx)
             }
         }

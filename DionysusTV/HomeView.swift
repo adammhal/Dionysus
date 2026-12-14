@@ -215,7 +215,7 @@ struct HomeView: View {
     /// The endless loop (spec §4.1): the rows come round again, as one scroll.
     private let copies = 6
     /// The dots on Home (spec §5): the focused card's rect, the quiet zones and the people mask, read every frame.
-    @State private var stage: FieldStage = { let s = FieldStage(); s.settled = true; return s }()
+    @State private var stage: FieldStage = { let s = FieldStage(); s.settled = true; s.name = "home"; return s }()
     /// The art the field takes its colours from: the focused title's (spec §5.3).
     @State private var fieldArt: MediaItem?
 
@@ -627,7 +627,8 @@ private struct HomeCard: ButtonStyle {
                 }
                 .environment(\.cardFocused, focused)
                 .scaleEffect(scales ? (configuration.isPressed ? 1.04 : focused ? 1.09 : 1) : 1)
-                .shadow(color: .black.opacity(scales ? (focused ? 0.65 : 0.45) : 0), radius: focused ? 30 : 13, y: focused ? 28 : 10)
+                // a blurred shadow on every card (about 40 on screen) was redrawn each scroll frame: only the focused one
+                .shadow(color: .black.opacity(scales && focused ? 0.65 : 0), radius: 30, y: 28)
                 .animation(.spring(response: 0.4, dampingFraction: 0.68), value: focused)
                 .onChange(of: focused) { _, f in
                     onFocus(f)
@@ -648,7 +649,7 @@ private struct Lifted: ViewModifier {
         content
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .scaleEffect(focused ? 1.09 : 1)
-            .shadow(color: .black.opacity(focused ? 0.65 : 0.45), radius: focused ? 30 : 13, y: focused ? 28 : 10)
+            .shadow(color: .black.opacity(focused ? 0.65 : 0), radius: 30, y: 28)
             .animation(.spring(response: 0.4, dampingFraction: 0.68), value: focused)
     }
 }
@@ -716,15 +717,19 @@ private struct TopTenCard: View {
     @Environment(\.cardFocused) private var focused
     @State private var tint = V1.ink
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
+        let w = NumeralOutline.width("\(rank)", size: 200)
+        // top-aligned: the numeral's 330 frame matches the poster's, so its foot is the poster's foot
+        ZStack(alignment: .topLeading) {
             let fill = focused ? tint : V1.ink.opacity(0.4)
-            // one solid layer at ink .4 (stacked outline copies added up to nearly white)
-            Text("\(rank)").font(.system(size: 200, weight: .black)).foregroundStyle(fill)
-            .fixedSize()
-            .frame(height: 330, alignment: .bottomLeading)
-            .offset(y: 26)
+            // outlined, not filled (the board; Adam, 2026-12-13), its foot on the poster's foot so it never covers the
+            // year and genres under the poster
+            NumeralOutline(text: "\(rank)", size: 200)
+                .stroke(fill, lineWidth: 6)
+                .frame(width: w, height: NumeralOutline.height("\(rank)", size: 200))
+                .frame(height: 330, alignment: .bottomLeading)
             .animation(.easeOut(duration: 0.25), value: focused)
-            PortraitCard(item: item).padding(.leading, rank >= 10 ? 190 : 104)
+            // the poster covers the numeral's right edge by 34 px (spec §3.7)
+            PortraitCard(item: item).padding(.leading, w - 34)
         }
         .padding(.trailing, 30)
         .task { tint = await Accent.of(item) }
@@ -748,7 +753,7 @@ private struct CascadeCard: View {
                 }
                 Art(url: tmdbURL(collection.poster ?? collection.films.first?.posterPath, "w342"))
                     .frame(width: 200, height: 300).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .shadow(color: .black.opacity(0.55), radius: 16, y: 10)
+                    .shadow(color: .black.opacity(focused ? 0.55 : 0), radius: 16, y: 10)
             }
             .frame(width: 300, height: 330, alignment: .leading)
             .scaleEffect(focused ? 1.09 : 1, anchor: .leading)
@@ -832,5 +837,38 @@ struct TitleMenu: View {
         }
         Button(role: .destructive) { HiddenTitles.shared.hide(item) } label: { Label("Hide", systemImage: "eye.slash") }
         .task { hasTrailer = await TrailerService.key(for: item) != nil }
+    }
+}
+
+
+/// A numeral's outline, from the font's own glyph paths (SwiftUI text has no stroke). The glyphs' contours overlap
+/// inside (a mark showed in the 2), so the path is merged into one shape first.
+struct NumeralOutline: Shape {
+    let text: String
+    let size: CGFloat
+    /// The merged outline, y-down, its left at 0 and its foot at 0.
+    static func outline(_ text: String, _ size: CGFloat) -> CGPath {
+        let font = UIFont.systemFont(ofSize: size, weight: .black) as CTFont
+        let l = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        let cg = CGMutablePath()
+        for run in (CTLineGetGlyphRuns(l) as! [CTRun]) {
+            let f = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName as String] as! CTFont
+            let n = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: n), pos = [CGPoint](repeating: .zero, count: n)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: n), &glyphs)
+            CTRunGetPositions(run, CFRange(location: 0, length: n), &pos)
+            for i in 0..<n { if let g = CTFontCreatePathForGlyph(f, glyphs[i], nil) { cg.addPath(g, transform: CGAffineTransform(translationX: pos[i].x, y: 0)) } }
+        }
+        let merged = cg.normalized()
+        let b = merged.boundingBoxOfPath
+        var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -b.minX, ty: b.maxY)
+        return merged.copy(using: &flip) ?? merged
+    }
+    /// The drawn width, with room for the stroke.
+    static func width(_ text: String, size: CGFloat) -> CGFloat { outline(text, size).boundingBoxOfPath.width + 6 }
+    static func height(_ text: String, size: CGFloat) -> CGFloat { outline(text, size).boundingBoxOfPath.height + 6 }
+    func path(in rect: CGRect) -> Path {
+        let o = Self.outline(text, size)
+        return Path(o).offsetBy(dx: rect.minX + 3, dy: rect.maxY - o.boundingBoxOfPath.height - 3)
     }
 }
