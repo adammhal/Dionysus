@@ -119,6 +119,7 @@ final class PlaySession: ObservableObject {
                 if self.engine.duration > 0 { self.primed = true }
                 self.thumbs.prime(duration: self.engine.duration, chapters: self.chapters.map(\.startSeconds), around: self.dots.engineTime)
                 PiPKeeper.shared.prepare(self)
+                Task { await self.loadSubOffers() }
                 self.thumbs.selfTest()
                 log("playing: native layer \(self.engine.nativePlayerLayer != nil), audio \(self.audio.count), subs \(self.subs.count)")
             }
@@ -168,6 +169,22 @@ final class PlaySession: ObservableObject {
         }
     }
 
+    /// English subtitles from OpenSubtitles, listed ahead so the menu can offer them; nil while searching.
+    @Published var subOffers: [PlaySubs.Offer]?
+    @Published var subPicked: Int?
+    @Published var subFetching: Int?
+    func loadSubOffers() async {
+        guard subOffers == nil, let r = resolved, let url = URL(string: r.stream.download) else { return }
+        subOffers = await PlaySubs.offers(item: request.item, imdb: lang.imdb, season: request.season, episode: request.episode, stream: url, size: r.stream.filesize)
+        log("subs: \(subOffers?.count ?? 0) on OpenSubtitles")
+    }
+    func pick(_ o: PlaySubs.Offer) async {
+        subFetching = o.id
+        defer { subFetching = nil }
+        guard let u = await PlaySubs.fetch(o) else { log("subs: download refused"); return }
+        engine.selectSidecarSubtitle(url: u)
+        sidecar = o.release; subPicked = o.id
+    }
     func getMoreSubtitles() async {
         guard let r = resolved, let url = URL(string: r.stream.download) else { return }
         if let s = await PlaySubs.find(item: request.item, imdb: lang.imdb, season: request.season, episode: request.episode, stream: url, size: r.stream.filesize) {
@@ -251,10 +268,14 @@ final class PlaySession: ObservableObject {
     var quality: String { resolved.map { Self.is4K($0.chosen) ? "4K" : "1080p" } ?? "" }
 
     /// Another episode of the same season, from the Episodes key or a Next command.
-    func play(episode n: Int) {
+    struct Season: Identifiable { let number: Int; let episodes: [Episode]; var id: Int { number } }
+    @Published var seasons: [Season] = []
+    func play(episode n: Int, season: Int? = nil) {
         guard request.item.isShow else { return }
         stop()
-        request = PlayRequest(item: request.item, season: request.season, episode: n)
+        thumbs.reset()
+        subOffers = nil; subPicked = nil; sidecar = nil
+        request = PlayRequest(item: request.item, season: season ?? request.season, episode: n)
         sync = PlaySync(req: request)
         phase = .resolving
         resolved = nil
@@ -346,6 +367,19 @@ final class PlaySession: ObservableObject {
             let eps = (try? await APIService.shared.fetchSeasonDetails(tvShowId: request.item.id, seasonNumber: s).episodes) ?? []
             episodes = eps
             episode = eps.first { $0.episodeNumber == request.episode }
+            guard seasons.isEmpty else { return }
+            // every season, for the episode key: this one first, so the menu opens on it
+            let key = SettingsManager.shared.tmdbApiKey
+            var n = s
+            if let u = URL(string: "https://api.themoviedb.org/3/tv/\(request.item.id)?api_key=\(key)"),
+               let (d, _) = try? await URLSession.shared.data(from: u),
+               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { n = max(s, j["number_of_seasons"] as? Int ?? s) }
+            var all: [(Int, [Episode])] = [(s, eps)]
+            for k in 1...max(1, n) where k != s {
+                if let e = try? await APIService.shared.fetchSeasonDetails(tvShowId: request.item.id, seasonNumber: k).episodes, !e.isEmpty { all.append((k, e)) }
+            }
+            seasons = all.sorted { $0.0 < $1.0 }.map { Season(number: $0.0, episodes: $0.1) }
+            log("episodes: \(seasons.count) seasons for the episode key")
         }
     }
 
@@ -442,6 +476,9 @@ struct PlayerHost: View {
     @State private var leaving = false
     /// Only the bar itself hides on its own: a focused key or an open menu (subtitles, audio) keeps everything up.
     @State private var barHasFocus = true
+    /// The key whose menu is open (focus went into the system menu), so closing it lands back on that key.
+    @State private var menuFrom: Int?
+    @State private var menuAt = Date.distantPast
     /// Type and keys: the title's (logo) colour, resolved on the page before Play. Dots stay on session.dots.accent (art).
     private var titleTint: Color { Accent.cached(session.request.item) ?? session.dots.accent }
 
@@ -550,13 +587,21 @@ struct PlayerHost: View {
                     leave(); return true
                 },
                 onDown: { if dots.landed { openSheet() } },
-                onFocus: { barHasFocus = $0 })
+                onFocus: { f in
+                    barHasFocus = f
+                    // a menu just closed and focus fell to the bar first: straight back to the key it came from
+                    if f, let k = menuFrom, Date().timeIntervalSince(menuAt) < 30, controlsShown { menuFrom = nil; keyFocus = k }
+                    else if f { menuFrom = nil }
+                })
                 .frame(width: PW, height: 190)
                 .offset(y: PH - 190)
                 .disabled(sheetOpen)
             controls
             if sheetOpen { sheet.transition(.opacity.combined(with: .offset(y: 30))) }
-            Color.clear.frame(width: 0, height: 0).onChange(of: keyFocus) { _, f in dots.barFocused = f == nil }
+            Color.clear.frame(width: 0, height: 0).onChange(of: keyFocus) { old, f in
+                dots.barFocused = f == nil
+                if f == nil, old != nil { menuFrom = old; menuAt = Date() }
+            }
             if session.waiting && session.phase == .playing { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
             if case .failed = session.phase { failed }
         }
@@ -653,7 +698,7 @@ struct PlayerHost: View {
             // where you are; the preview above the head already shows where you are going. Paused for real: the pause
             // mark beside it, so a pause never reads as a stall (Adam, 2026-12-13)
             HStack(spacing: 12) {
-                if dots.paused && dots.scrubPos == nil && !session.waiting {
+                if dots.paused && !session.waiting {
                     Image(systemName: "pause.fill").font(.system(size: 24, weight: .bold)).transition(.opacity)
                 }
                 Text(clock(dots.shownHead))
@@ -705,11 +750,14 @@ struct PlayerHost: View {
             }
             if session.request.item.isShow {
                 Menu {
-                    Section("Season \(session.request.season ?? 1)") {
-                        ForEach(session.episodes) { e in
-                            Button { session.play(episode: e.episodeNumber) } label: {
-                                if e.episodeNumber == session.request.episode { Label("\(e.episodeNumber). \(e.name)", systemImage: "checkmark") }
-                                else { Text("\(e.episodeNumber). \(e.name)") }
+                    // every season, each under its own heading, so going from one season to the next is plain
+                    ForEach(session.seasons.isEmpty ? [PlaySession.Season(number: session.request.season ?? 1, episodes: session.episodes)] : session.seasons) { sn in
+                        Section("Season \(sn.number)") {
+                            ForEach(sn.episodes) { e in
+                                let on = sn.number == session.request.season && e.episodeNumber == session.request.episode
+                                Button { session.play(episode: e.episodeNumber, season: sn.number) } label: {
+                                    if on { Label("\(e.episodeNumber). \(e.name)", systemImage: "checkmark") } else { Text("\(e.episodeNumber). \(e.name)") }
+                                }
                             }
                         }
                     }
@@ -723,7 +771,18 @@ struct PlayerHost: View {
                     if let s = session.sidecar { Text("English  ·  OpenSubtitles  ·  " + String(s.prefix(30))).tag(-2) }
                 }
                 .pickerStyle(.inline)
-                Button { Task { await session.getMoreSubtitles() } } label: { Text("Get more") }
+                if let offers = session.subOffers, !offers.isEmpty {
+                    Section("OpenSubtitles") {
+                        ForEach(offers) { o in
+                            let name = String(o.release.prefix(44)) + (o.hearingImpaired ? "  ·  SDH" : "") + (o.byHash ? "  ·  Exact" : "")
+                            Button { Task { await session.pick(o) } } label: {
+                                if session.subPicked == o.id { Label(name, systemImage: "checkmark") }
+                                else if session.subFetching == o.id { Label(name, systemImage: "arrow.down.circle") }
+                                else { Text(name) }
+                            }
+                        }
+                    }
+                }
             } label: { keyIcon("captions.bubble") }
                 .nativeGlassKey().focused($keyFocus, equals: 1)
             Menu {
@@ -1115,7 +1174,10 @@ enum SheetFocus: Hashable { case tab(Int), item(Int), opt(Int), chapter(Int) }
 /// first, then one every minute across the file, so a scrub anywhere has a near picture at once while its own is
 /// made. Pictures are kept, one per 10 s.
 @MainActor
-final class ThumbStore {
+final class ThumbStore: ObservableObject {
+    /// Bumped on every new picture, so a preview or chapter on screen redraws the moment its picture arrives
+    /// (it said "loading" over a picture it already had: nothing told the view).
+    @Published private(set) var version = 0
     private let engine: AetherEngine
     private var extractor: FrameExtractor?
     private var images: [Int: CGImage] = [:]
@@ -1143,6 +1205,7 @@ final class ThumbStore {
     }
     private func keep(_ b: Int, _ cg: CGImage) {
         images[b] = cg
+        version &+= 1
         let url = dir.appendingPathComponent("\(b).jpg")
         Task.detached(priority: .utility) {
             guard let d = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else { return }
@@ -1217,8 +1280,14 @@ final class ThumbStore {
     private func runUrgent() {
         guard scrubWorker == nil else { return }
         scrubWorker = Task { [weak self] in
+            // wait for the scrub to rest a moment: a fast swipe asks for many moments, only the last one matters
+            try? await Task.sleep(for: .milliseconds(140))
             while let self, !Task.isCancelled, !self.urgent.isEmpty {
                 let b = self.urgent.removeFirst()
+                // the moments around it next (a small region), ahead of the slow fill
+                for n in [b + 1, b - 1, b + 2, b - 2] where n >= 0 && self.images[n] == nil && !self.pending.contains(n) {
+                    self.pending.insert(n); self.background.insert(n, at: 0)
+                }
                 if self.urgent.count > 3 { self.background.insert(contentsOf: self.urgent.suffix(from: 3), at: 0); self.urgent = Array(self.urgent.prefix(3)) }
                 if self.scrubber == nil, let url = self.streamURL { self.scrubber = FrameExtractor(url: url) }
                 log("thumb urgent \(b * 10) s: asking")
@@ -1230,6 +1299,7 @@ final class ThumbStore {
                 log("thumb urgent \(b * 10) s: \(how) in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s")
                 if let cg = o?.image { self.keep(b, cg) } else { self.failed[b] = Date() }
                 self.pending.remove(b)
+                if !self.background.isEmpty { self.run() }
             }
             self?.scrubWorker = nil
         }
@@ -1279,12 +1349,12 @@ final class ThumbStore {
 /// A picture of a moment: its own, or the nearest dimmed with a small chase for the moment its own takes, or (not
 /// loaded yet) nothing, and the time beside it says where you are going.
 private struct ScrubThumb: View {
-    let store: ThumbStore
+    @ObservedObject var store: ThumbStore
     let seconds: Double
     var live = false
     @State private var tick = 0
     var body: some View {
-        let look = { _ = tick; return store.look(seconds) }()
+        let look = { _ = tick; _ = store.version; return store.look(seconds) }()
         ZStack {
             switch look {
             case .picture(let i): Image(decorative: i, scale: 1).resizable().scaledToFill()

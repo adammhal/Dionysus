@@ -258,6 +258,7 @@ struct TitleView: View {
         let ep = model.episodes[s]?[safe: i]
         let r = await ReleaseStatus.of(model.item, season: model.item.isShow ? s : nil,
                                        episode: model.item.isShow ? (ep?.episodeNumber ?? i + 1) : nil, airDate: ep?.airDate)
+        log("release: \(model.item.title) s\(s) i\(i) ep \(ep?.episodeNumber ?? -1) aired \(ep?.airDate ?? "nil") -> \(r)")
         withAnimation(V1.fade) { release = r }
         // nothing to play: focus starts on the trailer (v1.6 item 16), unless the user has already moved on
         await focusTrailer()

@@ -192,8 +192,28 @@ enum PlaySubs {
     }
     private struct Download: Decodable { let link: String }
     struct Found { let url: URL; let release: String; let byHash: Bool }
+    /// One English subtitle on offer, best first (a hash match, then not hearing-impaired, then downloads).
+    struct Offer: Identifiable, Hashable { let id: Int; let release: String; let byHash: Bool; let hearingImpaired: Bool }
 
-    static func find(item: MediaItem, imdb: String?, season: Int?, episode: Int?, stream: URL, size: Int?) async -> Found? {
+    /// The choices, without downloading any (a download counts against the daily quota; a search does not).
+    static func offers(item: MediaItem, imdb: String?, season: Int?, episode: Int?, stream: URL, size: Int?) async -> [Offer] {
+        guard let usable = await search(item: item, imdb: imdb, season: season, episode: episode, stream: stream, size: size) else { return [] }
+        var seen = Set<String>()
+        return usable.sorted { score($0) > score($1) }.compactMap { a -> Offer? in
+            guard let f = a.files.first, seen.insert((a.release ?? "") + (a.hearingImpaired == true ? "hi" : "")).inserted else { return nil }
+            return Offer(id: f.fileId, release: a.release ?? "Subtitle", byHash: a.moviehashMatch == true, hearingImpaired: a.hearingImpaired == true)
+        }.prefix(8).map { $0 }
+    }
+    /// The file for one offer.
+    static func fetch(_ o: Offer) async -> URL? {
+        var r = URLRequest(url: URL(string: base + "/download")!)
+        r.httpMethod = "POST"
+        r.httpBody = try? JSONSerialization.data(withJSONObject: ["file_id": o.id, "sub_format": "srt"])
+        guard let dl: Download = try? await call(r) else { return nil }
+        return URL(string: dl.link)
+    }
+
+    private static func search(item: MediaItem, imdb: String?, season: Int?, episode: Int?, stream: URL, size: Int?) async -> [Search.Attr]? {
         let imdbNumber = imdb.map { $0.replacingOccurrences(of: "tt", with: "") }
         var hash: String?
         if let size { hash = try? await movieHash(url: stream, size: size) }
@@ -210,11 +230,15 @@ enum PlaySubs {
         c.queryItems = q.sorted { $0.name < $1.name }
         var sreq = URLRequest(url: c.url!); sreq.cachePolicy = .reloadIgnoringLocalCacheData
         guard let search: Search = try? await call(sreq) else { return nil }
-        let usable = search.data.map(\.attributes).filter { a in
+        return search.data.map(\.attributes).filter { a in
             a.foreignPartsOnly != true && !a.files.isEmpty && a.featureDetails?.featureType == (item.isShow ? "Episode" : "Movie")
                 && (imdbNumber.flatMap(Int.init).map { a.featureDetails?.imdbId == $0 || a.featureDetails?.parentImdbId == $0 }
                     ?? (a.featureDetails?.tmdbId == item.id || a.featureDetails?.parentTmdbId == item.id))
         }
+    }
+
+    static func find(item: MediaItem, imdb: String?, season: Int?, episode: Int?, stream: URL, size: Int?) async -> Found? {
+        guard let usable = await search(item: item, imdb: imdb, season: season, episode: episode, stream: stream, size: size) else { return nil }
         guard let best = usable.max(by: { score($0) < score($1) }), let file = best.files.first else { return nil }
         var r = URLRequest(url: URL(string: base + "/download")!)
         r.httpMethod = "POST"
