@@ -15,12 +15,16 @@
 	</array>
 	<key>CoreSpotlightContinuation</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
 		<string>launch-screen-background</string>
 		<key>UIImageName</key>
-		<string>logo3</string>
+		<string>launch</string>
 	</dict>
 </dict>
 </plist>

@@ -1,0 +1,46 @@
+name: DionysusLab
+options:
+  bundleIdPrefix: adammmhal
+  deploymentTarget:
+    tvOS: "18.0"
+    iOS: "18.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: BV94GNRP6Y
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: YES
+packages:
+  AetherEngine:
+    url: https://github.com/superuser404notfound/AetherEngine
+    from: 7.79.0
+targets:
+  DionysusLabTV:
+    type: application
+    platform: tvOS
+    sources:
+      - Sources
+      - path: ../Dionysus/Secrets.swift
+    dependencies:
+      - package: AetherEngine
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: adammmhal.DionysusLab.tv
+        INFOPLIST_KEY_CFBundleDisplayName: "Dionysus Lab"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  DionysusLab:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: ../Dionysus/Secrets.swift
+    dependencies:
+      - package: AetherEngine
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: adammmhal.DionysusLab
+        INFOPLIST_KEY_CFBundleDisplayName: "Dionysus Lab"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait"
