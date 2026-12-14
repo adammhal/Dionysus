@@ -203,11 +203,13 @@ struct HomeView: View {
     @EnvironmentObject private var router: TVRouter
     @State private var path = NavigationPath()
     /// 0 at the top; 1 once the rows have scrolled up past Continue Watching (the hero lifts away).
-    @State private var depth: Double = 0
+    /// What changes as focus and scroll move, kept out of HomeView's own state: as @State, every focus move and
+    /// every scroll frame rebuilt all the rows (the lag when flying through them). Only the hero, the row titles and
+    /// the field watch it.
+    @State private var hf = HomeFocus()
     @State private var scroll = ScrollPosition()
     /// The hero follows the focused Continue Watching card (spec §2.1).
-    @State private var heroID: String?
-    @State private var currentRow: String?
+
     @FocusState private var focus: String?
     /// The hold menu: the title, the card's frame, and its episode (spec §4.4).
     @State private var menu: (item: MediaItem, frame: CGRect, entry: ContinueEntry?)?
@@ -216,8 +218,7 @@ struct HomeView: View {
     private let copies = 6
     /// The dots on Home (spec §5): the focused card's rect, the quiet zones and the people mask, read every frame.
     @State private var stage: FieldStage = { let s = FieldStage(); s.settled = true; s.name = "home"; return s }()
-    /// The art the field takes its colours from: the focused title's (spec §5.3).
-    @State private var fieldArt: MediaItem?
+
 
     private func visible(_ item: MediaItem) -> Bool {
         if hidden.keys.contains(item.key) { return false }
@@ -238,7 +239,7 @@ struct HomeView: View {
         }
     }
     private var continueEntries: [ContinueEntry] { model.continueItems.filter { visible($0.item) } }
-    private var heroEntry: ContinueEntry? { continueEntries.first { $0.id == heroID } ?? continueEntries.first }
+
 
     private var firstCW: String? {
         rows.first.flatMap { r in r.shape == .landscape ? r.entries.first.map { HomeShelf.fid(0, r.id, $0.id) } : r.items.first.map { HomeShelf.fid(0, r.id, $0.key) } }
@@ -248,7 +249,7 @@ struct HomeView: View {
     private func backToTop() {
         guard let top = firstCW else { return }
         if focus == top { focus = "hero"; return }
-        let far = !(focus?.hasPrefix("0|") ?? true) || (currentRow.map { r in rows.firstIndex { "0|\($0.id)" == r } ?? 0 } ?? 0) > 2
+        let far = !(focus?.hasPrefix("0|") ?? true) || (hf.row.map { r in rows.firstIndex { "0|\($0.id)" == r } ?? 0 } ?? 0) > 2
         if far {
             // the long way round: the rows fade out, the scroll goes home, they fade back in at the top
             withAnimation(.easeIn(duration: 0.17)) { rowsAlpha = 0 }
@@ -269,11 +270,12 @@ struct HomeView: View {
     @ViewBuilder private func shelves(_ copy: Int) -> some View {
         ForEach(rows) { row in
             let rid = "\(copy)|\(row.id)"
-            HomeShelf(row: row, current: currentRow == rid, copy: copy, focus: $focus,
-                      onFocusEntry: { e in if row.id == "continue", copy == 0 { heroID = e.id }; currentRow = rid; fieldArt = e.item },
-                      onFocusRow: { currentRow = rid },
-                      onFocusItem: { fieldArt = $0 },
+            HomeShelf(row: row, hf: hf, rid: rid, copy: copy, focus: $focus,
+                      onFocusEntry: { [hf] e in if row.id == "continue", copy == 0 { hf.heroID = e.id }; hf.row = rid; hf.focusArt(e.item) },
+                      onFocusRow: { [hf] in hf.row = rid },
+                      onFocusItem: { [hf] in hf.focusArt($0) },
                       onHold: { item, frame, e in withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { menu = (item, frame, e) } })
+                .equatable()
                 .id(rid)
         }
     }
@@ -282,21 +284,12 @@ struct HomeView: View {
         NavigationStack(path: $path) {
             ZStack(alignment: .topLeading) {
                 V1.page.ignoresSafeArea()
-                if let e = heroEntry {
-                    HeroBackdrop(item: e.item)
-                        .opacity(1 - depth)
-                }
-                // spacing 34 on Home (about 2350 dots, not 3036): the rows scroll over it
-                DotFieldView(stage: stage, art: (fieldArt ?? heroEntry?.item).flatMap { $0.backdropPath ?? $0.posterPath },
-                             spacing: 34, clearReach: 34, clearFloor: 0)
+                HeroBackdropLayer(hf: hf, entries: continueEntries, stage: stage)
+                HomeFieldLayer(hf: hf, entries: continueEntries, stage: stage)
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
                         // the hero's fixed slots (spec §2.3): the keys are the only focusable part
-                        HeroBlock(entry: heroEntry, focus: $focus)
-                            .frame(height: 690, alignment: .topLeading)
-                            .opacity(1 - depth)
-                            .offset(y: -80 * depth)
-                            .blur(radius: 4 * depth)
+                        HeroBlockLayer(hf: hf, entries: continueEntries, focus: $focus)
                         // the first pass of rows is built whole (a lazy stack had not made the next rows yet, so holding
                         // Down stopped after about three); the passes after it stay lazy
                         VStack(alignment: .leading, spacing: 46) { shelves(0) }
@@ -319,17 +312,13 @@ struct HomeView: View {
                 // from there to the hero; from the hero, the sidebar
                 .onExitCommand(perform: menu != nil ? { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { menu = nil } }
                                : atHero ? nil : { backToTop() })
-                .onScrollGeometryChange(for: Double.self) { min(1, max(0, ($0.contentOffset.y + $0.contentInsets.top - 180) / 260)) } action: { _, v in
-                    withAnimation(.smooth(duration: 0.3)) { depth = v }
+                .onScrollGeometryChange(for: Double.self) { g in let d = Double(min(1, max(0, (g.contentOffset.y + g.contentInsets.top - 180) / 260))); return (d * 20).rounded() / 20 } action: { [hf] _, v in
+                    if hf.depth != v { hf.depth = v }
                 }
             }
             .overlay(alignment: .topLeading) { if let m = menu { holdMenu(m) } }
             .environment(\.homeStage, stage)
-            // the people in the hero's art keep their dots off (R28); the field shows the hero's mask on Home
-            .task(id: heroEntry?.item.backdropPath) {
-                stage.mask = await PersonMasks.mask(for: heroEntry?.item.backdropPath, box: CGRect(x: 360, y: 0, width: 1560, height: 880))
-            }
-            .onChange(of: depth) { _, d in if d > 0.5 { stage.mask = nil } }
+
             .ignoresSafeArea()
             .navigationDestination(for: MediaItem.self) { TitleView(item: $0) }
             .task {
@@ -530,9 +519,14 @@ struct DotBar: View, Animatable {
 
 // MARK: - Rows (spec §3)
 
-private struct HomeShelf: View {
+private struct HomeShelf: View, Equatable {
+    /// A row is the same row while its id and its titles are: a focus move elsewhere skips it entirely.
+    nonisolated static func == (a: HomeShelf, b: HomeShelf) -> Bool {
+        MainActor.assumeIsolated { a.rid == b.rid && a.row.items.map(\.key) == b.row.items.map(\.key) && a.row.entries.map(\.id) == b.row.entries.map(\.id) && a.row.collections.map(\.id) == b.row.collections.map(\.id) }
+    }
     let row: HomeRow
-    let current: Bool
+    let hf: HomeFocus
+    let rid: String
     /// Which copy of the rows this is (the endless loop repeats them).
     let copy: Int
     var focus: FocusState<String?>.Binding
@@ -546,10 +540,9 @@ private struct HomeShelf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(row.title).font(.system(size: 28, weight: .bold)).foregroundStyle(current ? V1.ink : V1.ink2)
+            RowTitle(text: row.title, hf: hf, rid: rid)
                 .quietZone("title|\(copy)|\(row.id)")
                 .padding(.leading, 120)
-                .animation(.easeOut(duration: 0.25), value: current)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: row.shape == .top10 ? 0 : 30) {
                     switch row.shape {
@@ -886,5 +879,79 @@ struct NumeralOutline: Shape {
     func path(in rect: CGRect) -> Path {
         let o = Self.outline(text, size)
         return Path(o).offsetBy(dx: rect.minX + 3, dy: rect.maxY - o.boundingBoxOfPath.height - 3)
+    }
+}
+
+
+/// Focus and scroll state for Home, watched only by the parts that show it.
+@MainActor
+final class HomeFocus: ObservableObject {
+    @Published var row: String?
+    @Published var heroID: String?
+    @Published var depth: Double = 0
+    /// The field's art: set once focus rests a moment, not on every card passed while flying through (each change
+    /// made the field fetch and crossfade a new palette).
+    @Published private(set) var art: MediaItem?
+    private var artTask: Task<Void, Never>?
+    func focusArt(_ item: MediaItem) {
+        artTask?.cancel()
+        artTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(260))
+            guard !Task.isCancelled, self?.art?.key != item.key else { return }
+            self?.art = item
+        }
+    }
+    func hero(_ entries: [ContinueEntry]) -> ContinueEntry? { entries.first { $0.id == heroID } ?? entries.first }
+}
+
+private struct RowTitle: View {
+    let text: String
+    @ObservedObject var hf: HomeFocus
+    let rid: String
+    var body: some View {
+        Text(text).font(.system(size: 28, weight: .bold)).foregroundStyle(hf.row == rid ? V1.ink : V1.ink2)
+            .animation(.easeOut(duration: 0.25), value: hf.row == rid)
+    }
+}
+
+private struct HeroBackdropLayer: View {
+    @ObservedObject var hf: HomeFocus
+    let entries: [ContinueEntry]
+    let stage: FieldStage
+    var body: some View {
+        let e = hf.hero(entries)
+        ZStack { if let e { HeroBackdrop(item: e.item) } }
+            .opacity(1 - hf.depth)
+            .animation(.smooth(duration: 0.3), value: hf.depth)
+            // the people in the hero's art keep their dots off (R28)
+            .task(id: e?.item.backdropPath) {
+                stage.mask = await PersonMasks.mask(for: e?.item.backdropPath, box: CGRect(x: 360, y: 0, width: 1560, height: 880))
+            }
+            .onChange(of: hf.depth > 0.5) { _, away in if away { stage.mask = nil } }
+    }
+}
+
+private struct HomeFieldLayer: View {
+    @ObservedObject var hf: HomeFocus
+    let entries: [ContinueEntry]
+    let stage: FieldStage
+    var body: some View {
+        // spacing 34 on Home (about 2350 dots, not 3036): the rows scroll over it
+        DotFieldView(stage: stage, art: (hf.art ?? hf.hero(entries)?.item).flatMap { $0.backdropPath ?? $0.posterPath },
+                     spacing: 34, clearReach: 34, clearFloor: 0)
+    }
+}
+
+private struct HeroBlockLayer: View {
+    @ObservedObject var hf: HomeFocus
+    let entries: [ContinueEntry]
+    var focus: FocusState<String?>.Binding
+    var body: some View {
+        HeroBlock(entry: hf.hero(entries), focus: focus)
+            .frame(height: 690, alignment: .topLeading)
+            .opacity(1 - hf.depth)
+            .offset(y: -80 * hf.depth)
+            .blur(radius: 4 * hf.depth)
+            .animation(.smooth(duration: 0.3), value: hf.depth)
     }
 }
