@@ -14,6 +14,8 @@ struct PlayRequest: Identifiable, Hashable {
     var source: String? = nil
     /// Where to start, when the player is rebuilt on return (the server's position otherwise).
     var startAt: Double? = nil
+    /// Rebuilt on return to the app: land paused at the spot (tvOS had paused it on the way out).
+    var startPaused = false
 }
 
 /// One playback: resolve, the engine, the language rule, sync. Publishes only what changes rarely (tracks, the
@@ -91,12 +93,40 @@ final class PlaySession: ObservableObject {
             let at = request.startAt ?? saved
             if let at, at > 0 { dots.engineTime = at; dots.playhead = at }
             try await engine.load(url: url, startPosition: at)
-            engine.play()
+            // in only when it can really play: the loading ring fills to 100% with the buffer, so it never lands
+            // into a second wait (Adam, 2026-12-13). Up to 12 s; it goes on once the buffer stops growing.
+            dots.progress = 0.88
+            let t0 = Date(); var last = 0.0, still = Date()
+            while Date().timeIntervalSince(t0) < 12 {
+                let ahead = dots.bufferAhead
+                dots.progress = 0.88 + 0.12 * min(1, ahead / 8)
+                if ahead >= 8 { break }
+                if ahead > last + 0.2 { last = ahead; still = Date() }
+                else if Date().timeIntervalSince(still) > (ahead > 2 ? 2.0 : 3.5) { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            log("ready: \(String(format: "%.1f", dots.bufferAhead)) s buffered after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
             dots.progress = 1
             streamFacts()
+            if request.startPaused { began() } else { engine.play() }
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    /// The picture is up and it can play: the dots land, and everything that waits on playback starts.
+    func began() {
+        guard phase == .resolving else { return }
+        phase = .playing
+        dots.ready()
+                Task { await applyLanguageRule() }
+                startAmbient()
+                if engine.duration > 0 { primed = true }
+                thumbs.prime(duration: engine.duration, chapters: chapters.map(\.startSeconds), around: dots.engineTime)
+                PiPKeeper.shared.prepare(self)
+                Task { await loadSubOffers() }
+                thumbs.selfTest()
+        log("playing: native layer \(engine.nativePlayerLayer != nil), audio \(audio.count), subs \(subs.count)")
     }
 
     private func observe() {
@@ -118,22 +148,10 @@ final class PlaySession: ObservableObject {
         }.store(in: &bag)
         engine.$state.sink { [weak self] s in
             guard let self else { return }
-            if s == .playing, self.phase == .resolving {
-                self.phase = .playing
-                self.dots.ready()
-                Task { await self.applyLanguageRule() }
-                self.startAmbient()
-                if self.engine.duration > 0 { self.primed = true }
-                self.thumbs.prime(duration: self.engine.duration, chapters: self.chapters.map(\.startSeconds), around: self.dots.engineTime)
-                PiPKeeper.shared.prepare(self)
-                Task { await self.loadSubOffers() }
-                self.thumbs.selfTest()
-                log("playing: native layer \(self.engine.nativePlayerLayer != nil), audio \(self.audio.count), subs \(self.subs.count)")
-            }
+            if s == .playing, self.phase == .resolving { self.began() }
             if s == .playing, self.wantsPause { self.wantsPause = false; self.engine.pause() }
             self.dots.playing = s == .playing
             self.dots.paused = s == .paused
-            if s == .paused { self.sync.update(position: self.dots.engineTime, duration: self.engine.duration, playing: false, force: true) }
         }.store(in: &bag)
         engine.$isBuffering.sink { [weak self] b in self?.waiting = b }.store(in: &bag)
         engine.$audioTracks.sink { [weak self] in self?.audio = $0 }.store(in: &bag)
@@ -149,7 +167,9 @@ final class PlaySession: ObservableObject {
         // the stream tags follow what the engine actually reads (it learns the size after the first frames)
         engine.$sourceVideoHeight.removeDuplicates().sink { [weak self] h in
             guard let self else { return }
-            self.liveQuality = h >= 2000 ? "4K" : h >= 1000 ? "1080p" : h > 0 ? "\(h)p" : (self.resolved.map { Self.label($0.chosen) } ?? "")
+            let w = Int(self.engine.sourceVideoWidth)
+            // by width: a scope 4K film is 3840 wide but about 1600 tall (it read "1080p")
+            self.liveQuality = w >= 3000 ? "4K" : w >= 1800 ? "1080p" : w >= 1200 ? "720p" : h > 0 ? "\(h)p" : (self.resolved.map { Self.label($0.chosen) } ?? "")
             self.streamFacts()
         }.store(in: &bag)
         engine.$sourceVideoWidth.combineLatest(engine.$sourceVideoHeight).sink { [weak self] w, h in
@@ -316,8 +336,8 @@ final class PlaySession: ObservableObject {
         away = nil
         let gone = Date().timeIntervalSince(a.since)
         log("back after \(Int(gone)) s, state \(engine.state), error \(String(describing: engine.errorInfo))")
-        if gone > 45 {
-            var q = request; q.startAt = a.at; q.source = r.chosen.magnet
+        if !PiPKeeper.shared.holds(self) {
+            var q = request; q.startAt = a.at; q.source = r.chosen.magnet; q.startPaused = !a.playing || gone > 45
             log("rebuilding the player at \(Int(a.at)) s")
             return .rebuild(q)
         }
@@ -403,8 +423,8 @@ final class PlaySession: ObservableObject {
     /// The stream as tags, from the engine itself.
     private func streamFacts() {
         var f: [String] = []
-        let h = Int(engine.sourceVideoHeight)
-        if h > 0 { f.append(h >= 2000 ? "2160p" : h >= 1000 ? "1080p" : "\(h)p") }
+        let h = Int(engine.sourceVideoHeight), w = Int(engine.sourceVideoWidth)
+        if w > 0 { f.append(w >= 3000 ? "2160p" : w >= 1800 ? "1080p" : w >= 1200 ? "720p" : "\(h)p") }
         let fmt = "\(engine.sourceVideoFormat)".lowercased()
         if fmt.contains("dolby") { f.append(engine.sourceDVProfile.map { "Dolby Vision P\($0)" } ?? "Dolby Vision") }
         else if fmt.contains("hdr10") { f.append("HDR10") } else if fmt.contains("hlg") { f.append("HLG") }
@@ -423,7 +443,7 @@ final class PlaySession: ObservableObject {
         ambientTask?.cancel()
         ambientTask = Task {
             while !Task.isCancelled {
-                if band > 20, let cg = await engine.scrubThumbnail(atSeconds: dots.engineTime, maxWidth: 96) {
+                if band > 20, let cg = thumbs.near(dots.engineTime) {
                     let e = Self.edges(cg)
                     withAnimation(.smooth(duration: 0.45)) { ambientTop = e.0; ambientBottom = e.1 }
                 }
@@ -708,7 +728,7 @@ struct PlayerHost: View {
         let pos = dots.scrubPos ?? dots.playhead
         if age < 1.4 {
             VStack(spacing: 10) {
-                ScrubThumb(store: session.thumbs, seconds: pos, live: true)
+                ScrubThumb(store: session.thumbs, seconds: pos, live: true, settled: dots.scrubPos == nil || now.timeIntervalSince(dots.lastScrub) > 0.3)
                     .frame(width: 320, height: 180).clipShape(RoundedRectangle(cornerRadius: 14))
                     .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
                 Text((dots.runLevel > 0 ? String(repeating: dots.runDir > 0 ? "▸" : "◂", count: dots.runLevel) + "  " : "") + clock(pos))
@@ -740,7 +760,8 @@ struct PlayerHost: View {
         .shadow(color: .black.opacity(0.5), radius: 6, y: 2)
         .frame(width: 1680)
         .offset(x: 120, y: scrubY + 26 - liftAmount)
-        .opacity(dots.uiAlpha)
+        .opacity(leaving ? 0 : dots.uiAlpha)
+        .animation(.easeOut(duration: 0.12), value: leaving)
     }
 
     private var titleBlock: some View {
@@ -1109,7 +1130,11 @@ struct PlayerHost: View {
                                 .buttonStyle(CardPill(on: c.magnet == session.currentMagnet, dim: false))
                                 .focused($sheetFocus, equals: .opt(i))
                         }
-                        Button { withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { choosingQuality = false } } label: { OptionLabel(name: "", value: "Done") }
+                        Button {
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { choosingQuality = false }
+                            // back on the Quality row, still in Video (its key vanishing dropped focus to the Info tab)
+                            Task { @MainActor in try? await Task.sleep(for: .milliseconds(60)); sheetFocus = .opt(0) }
+                        } label: { OptionLabel(name: "", value: "Done") }
                             .buttonStyle(CardPill(on: false, dim: false)).focused($sheetFocus, equals: .opt(9))
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -1223,14 +1248,33 @@ final class ThumbStore: ObservableObject {
         let safe = key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("thumbs/" + safe, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
-            if let b = Int(f.deletingPathExtension().lastPathComponent), let src = CGImageSourceCreateWithURL(f as CFURL, nil),
-               let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) { images[b] = cg }
+        // only the list of what is on disk, off the main thread; each picture is read when it is shown. Reading
+        // all of them here (656 for one film) froze the remote for seconds on a second play, and held 100+ MB.
+        let d = dir
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? []
+            let have = Set(names.compactMap { Int(($0 as NSString).deletingPathExtension) })
+            await MainActor.run { self?.onDisk.formUnion(have); self?.version &+= 1; log("thumbs: \(have.count) on disk for \(safe)") }
         }
-        log("thumbs: \(images.count) kept on disk for \(safe)")
     }
+    private var onDisk = Set<Int>()
+    private var order: [Int] = []
+    /// A picture in memory, or read from disk now (a small JPEG); at most 90 kept decoded.
+    private func picture(_ b: Int) -> CGImage? {
+        if let i = images[b] { return i }
+        guard onDisk.contains(b), let src = CGImageSourceCreateWithURL(dir.appendingPathComponent("\(b).jpg") as CFURL, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        hold(b, cg)
+        return cg
+    }
+    private func hold(_ b: Int, _ cg: CGImage) {
+        images[b] = cg; order.append(b)
+        if order.count > 90 { let old = order.removeFirst(); if old != b { images[old] = nil } }
+    }
+    /// The nearest picture to a moment, for Ambient.
+    func near(_ s: Double) -> CGImage? { let b = bucket(s); return picture(b) ?? nearest(b, within: 6) }
     private func keep(_ b: Int, _ cg: CGImage) {
-        images[b] = cg
+        hold(b, cg); onDisk.insert(b)
         version &+= 1
         let url = dir.appendingPathComponent("\(b).jpg")
         Task.detached(priority: .utility) {
@@ -1242,18 +1286,21 @@ final class ThumbStore: ObservableObject {
 
     private func bucket(_ s: Double) -> Int { max(0, Int(s / 10)) }
 
-    enum Look { case picture(CGImage), coming(CGImage?), timeOnly }
+    enum Look { case picture(CGImage), near(CGImage), coming(CGImage?), timeOnly }
     /// Its own picture; or the nearest kept picture (dimmed) while its own is made; or the time alone.
-    func look(_ seconds: Double) -> Look {
+    /// `ask`: fetch it if missing. While a scrub is still moving nothing is asked and nothing spins: its own picture
+    /// bright if kept, else the nearest one dimmed; once it rests, the ask and (if still missing) the ring.
+    func look(_ seconds: Double, ask: Bool = true) -> Look {
         let b = bucket(seconds)
-        if let i = images[b] { return .picture(i) }
-        want(b, urgent: true)
-        guard pending.contains(b) else { return .timeOnly }
+        if let i = picture(b) { return .picture(i) }
+        if ask { want(b, urgent: true) }
+        guard ask, pending.contains(b) else { return nearest(b, within: 30).map { .near($0) } ?? .timeOnly }
         return .coming(nearest(b, within: 30))
     }
     func image(at seconds: Double) -> CGImage? { if case .picture(let i) = look(seconds) { return i }; return nil }
     private func nearest(_ b: Int, within: Int) -> CGImage? {
         for d in 1...within { if let i = images[b - d] ?? images[b + d] { return i } }
+        for d in 1...within { if let i = picture(b - d) ?? picture(b + d) { return i } }
         return nil
     }
 
@@ -1291,7 +1338,7 @@ final class ThumbStore: ObservableObject {
     }
 
     private func want(_ b: Int, urgent u: Bool) {
-        guard images[b] == nil else { return }
+        guard images[b] == nil, !onDisk.contains(b) else { return }
         if let f = failed[b], Date().timeIntervalSince(f) < 8 { return }
         if pending.contains(b) {
             if u, let i = background.firstIndex(of: b) { background.remove(at: i); urgent.insert(b, at: 0) }
@@ -1311,7 +1358,7 @@ final class ThumbStore: ObservableObject {
             while let self, !Task.isCancelled, !self.urgent.isEmpty {
                 let b = self.urgent.removeFirst()
                 // the moments around it next (a small region), ahead of the slow fill
-                for n in [b + 1, b - 1, b + 2, b - 2] where n >= 0 && self.images[n] == nil && !self.pending.contains(n) {
+                for n in [b + 1, b - 1, b + 2, b - 2] where n >= 0 && self.images[n] == nil && !self.onDisk.contains(n) && !self.pending.contains(n) {
                     self.pending.insert(n); self.background.insert(n, at: 0)
                 }
                 if self.urgent.count > 3 { self.background.insert(contentsOf: self.urgent.suffix(from: 3), at: 0); self.urgent = Array(self.urgent.prefix(3)) }
@@ -1353,7 +1400,7 @@ final class ThumbStore: ObservableObject {
             while let self, !Task.isCancelled {
                 guard !self.background.isEmpty else { break }
                 let b = self.background.removeFirst()
-                guard self.images[b] == nil else { self.pending.remove(b); continue }
+                guard self.images[b] == nil, !self.onDisk.contains(b) else { self.pending.remove(b); continue }
                 let at = Double(b) * 10 + 1
                 let engine = self.engine
                 var cg = await Self.within(3) { await engine.scrubThumbnail(atSeconds: at, maxWidth: 320) }
@@ -1378,12 +1425,15 @@ private struct ScrubThumb: View {
     @ObservedObject var store: ThumbStore
     let seconds: Double
     var live = false
+    /// The scrub has rested: ask for its picture and, if it is coming, show the ring.
+    var settled = true
     @State private var tick = 0
     var body: some View {
-        let look = { _ = tick; _ = store.version; return store.look(seconds) }()
+        let look = { _ = tick; _ = store.version; return store.look(seconds, ask: settled) }()
         ZStack {
             switch look {
             case .picture(let i): Image(decorative: i, scale: 1).resizable().scaledToFill()
+            case .near(let i): Color(white: 0.08); Image(decorative: i, scale: 1).resizable().scaledToFill().opacity(0.45)
             case .coming(let i):
                 Color(white: 0.08)
                 if let i { Image(decorative: i, scale: 1).resizable().scaledToFill().opacity(0.45) }

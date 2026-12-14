@@ -126,11 +126,8 @@ final class PlayDots {
         return (x, y, depth, f)
     }
     /// 0 while it is a sphere, 1 once it is the ring: from one second in, over 0.6 s, unless it has landed.
-    private func ringBlend(_ time: Double) -> Double {
-        let until = landAt ?? .infinity
-        let b = min(1, max(0, (min(time, until) - 1.0) / 0.6))
-        return b * b * (3 - 2 * b)
-    }
+    /// The sphere is gone (Adam, 2026-12-13): the dots go straight into the loading ring, then into the bar.
+    private func ringBlend(_ time: Double) -> Double { 1 }
 
     /// The picture is ready: land the dots no sooner than the minimum hold. Each takes the scrubber column of its
     /// angle (clockwise from the top) at the moment it leaves.
