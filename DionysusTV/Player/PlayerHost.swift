@@ -298,8 +298,19 @@ final class PlaySession: ObservableObject {
         dots.regather()
         dots.duration = length; dots.progress = 0.1
         phase = .resolving
-        guard let s = try? await PlayResolve.open(alt, match: r.match), let url = URL(string: s.download) else {
-            log("quality: could not open"); dots.progress = 1; await preroll(paused: !wasPlaying); began(); return
+        // the picked copy first, then the other ready copies of the same quality, until one really opens
+        let same = [alt] + r.candidates.filter { $0.cached && $0.magnet != alt.magnet && $0.magnet != r.chosen.magnet && Self.label($0) == Self.label(alt) }
+        var opened: (PlayResolve.Candidate, PlayRD.Stream)?
+        for c in same.prefix(4) {
+            if let st = try? await PlayResolve.open(c, match: r.match) { opened = (c, st); break }
+            log("quality: \(c.name.prefix(50)) would not open")
+        }
+        guard let (alt, s) = opened, let url = URL(string: s.download) else {
+            log("quality: no copy of \(Self.label(alt)) opened")
+            // back to the copy it was on, where it was
+            dots.engineTime = at; dots.playhead = at
+            try? await engine.load(url: from, startPosition: at)
+            dots.progress = 1; await preroll(paused: !wasPlaying); began(); return
         }
         dots.progress = 0.4
         let pair = r.chosen.magnet + ">" + alt.magnet
@@ -504,7 +515,6 @@ final class PlaySession: ObservableObject {
         if engine.sourceVideoBitrate > 0 { f.append(String(format: "%.1f Mb/s", Double(engine.sourceVideoBitrate) / 1_000_000)) }
         if let a = audio.first(where: { $0.id == activeAudio }) { f.append(PlayerTracks.audioLine(a)) }
         if let n = resolved?.chosen.size { f.append(n) }
-        f.append("Real-Debrid"); f.append("AetherEngine")
         facts = f
     }
 
@@ -1003,7 +1013,12 @@ struct PlayerHost: View {
             .frame(width: 1680, height: liftFor(tab) - 90, alignment: .topLeading)
             .mask(Rectangle().padding(-60))
         }
-        .padding(.leading, 120).padding(.bottom, 40)
+        // one glass surface under the tabs and their pane (Adam, 2026-12-13: it read as loose parts); it grows and
+        // shrinks with each tab's height on the same spring
+        .padding(.horizontal, 36).padding(.top, 26).padding(.bottom, 30)
+        .modifier(PanelGlass())
+        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: tab)
+        .padding(.leading, 84).padding(.bottom, 30)
         .frame(width: PW, height: PH, alignment: .bottomLeading)
         .background(alignment: .bottom) {
             LinearGradient(colors: [.clear, .black.opacity(0.6), .black.opacity(0.9)], startPoint: .top, endPoint: .bottom).frame(height: 760)
@@ -1734,5 +1749,14 @@ private struct EpisodesPane: View {
             .scrollClipDisabled()
             .onAppear { if let i = sn?.episodes.firstIndex(where: { $0.episodeNumber == session.request.episode }), sn?.number == session.request.season { proxy.scrollTo(i, anchor: .leading) } }
         }
+    }
+}
+
+
+/// The player panel's surface: native Liquid Glass, darkened so the words read over any picture.
+private struct PanelGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(tvOS 26.0, *) { content.glassEffect(.regular.tint(.black.opacity(0.38)), in: .rect(cornerRadius: 40)) }
+        else { content.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 40, style: .continuous)) }
     }
 }

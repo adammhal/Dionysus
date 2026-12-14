@@ -214,6 +214,10 @@ struct HomeView: View {
     @State private var rowsAlpha = 1.0
     /// The endless loop (spec §4.1): the rows come round again, as one scroll.
     private let copies = 6
+    /// The dots on Home (spec §5): the focused card's rect, the quiet zones and the people mask, read every frame.
+    @State private var stage: FieldStage = { let s = FieldStage(); s.settled = true; return s }()
+    /// The art the field takes its colours from: the focused title's (spec §5.3).
+    @State private var fieldArt: MediaItem?
 
     private func visible(_ item: MediaItem) -> Bool {
         if hidden.keys.contains(item.key) { return false }
@@ -270,6 +274,8 @@ struct HomeView: View {
                     HeroBackdrop(item: e.item)
                         .opacity(1 - depth)
                 }
+                DotFieldView(stage: stage, art: (fieldArt ?? heroEntry?.item).flatMap { $0.backdropPath ?? $0.posterPath },
+                             clearReach: 34, clearFloor: 0)
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
                         // the hero's fixed slots (spec §2.3): the keys are the only focusable part
@@ -283,8 +289,9 @@ struct HomeView: View {
                                 ForEach(rows) { row in
                                     let rid = "\(copy)|\(row.id)"
                                     HomeShelf(row: row, current: currentRow == rid, copy: copy, focus: $focus,
-                                              onFocusEntry: { e in if row.id == "continue", copy == 0 { heroID = e.id }; currentRow = rid },
+                                              onFocusEntry: { e in if row.id == "continue", copy == 0 { heroID = e.id }; currentRow = rid; fieldArt = e.item },
                                               onFocusRow: { currentRow = rid },
+                                              onFocusItem: { fieldArt = $0 },
                                               onHold: { item, frame, e in withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { menu = (item, frame, e) } })
                                         .id(rid)
                                 }
@@ -306,6 +313,12 @@ struct HomeView: View {
                 }
             }
             .overlay(alignment: .topLeading) { if let m = menu { holdMenu(m) } }
+            .environment(\.homeStage, stage)
+            // the people in the hero's art keep their dots off (R28); the field shows the hero's mask on Home
+            .task(id: heroEntry?.item.backdropPath) {
+                stage.mask = await PersonMasks.mask(for: heroEntry?.item.backdropPath, box: CGRect(x: 360, y: 0, width: 1560, height: 880))
+            }
+            .onChange(of: depth) { _, d in if d > 0.5 { stage.mask = nil } }
             .ignoresSafeArea()
             .navigationDestination(for: MediaItem.self) { TitleView(item: $0) }
             .task {
@@ -374,6 +387,7 @@ private struct HeroBlock: View {
                 if let e = entry { HeroLogo(item: e.item).id(e.item.key).transition(.opacity) }
             }
             .frame(width: 560, height: 180, alignment: .bottomLeading)
+            .quietZone("hero|logo")
             .padding(.bottom, 26)
             // episode line, 36 tall
             ZStack(alignment: .leading) {
@@ -392,6 +406,7 @@ private struct HeroBlock: View {
                 }
             }
             .frame(width: 760, height: 36, alignment: .leading)
+            .quietZone("hero|line")
             // progress
             HStack(spacing: 22) {
                 DotBar(progress: entry?.progress ?? 0, art: dot, width: 300)
@@ -405,6 +420,7 @@ private struct HeroBlock: View {
                 .frame(width: 200, alignment: .leading)
             }
             .frame(height: 20)
+            .quietZone("hero|progress")
             .padding(.top, 16)
             .opacity(entry == nil ? 0 : 1)
             // keys, fixed slots (R28 will change the title page keys; these stay in their slots for the hand-off)
@@ -422,6 +438,7 @@ private struct HeroBlock: View {
                 }
                 .v1Key(primary: false, tint: tint, corner: 18)
             }
+            .quietZone("hero|keys")
             .padding(.top, 28)
             .opacity(entry == nil ? 0 : 1)
             .disabled(entry == nil)
@@ -451,7 +468,9 @@ private struct HeroLogo: View {
     @State private var image: UIImage?
     @State private var failed = false
     var body: some View {
-        Group {
+        // a ZStack with a clear base, not a Group: an empty Group has no view, so its task never ran (no logo)
+        ZStack(alignment: .bottomLeading) {
+            Color.clear.frame(width: 1, height: 1)
             if let image {
                 let a = image.size.width / max(1, image.size.height)
                 let w0 = sqrt(62000 * a), h0 = w0 / a
@@ -507,6 +526,7 @@ private struct HomeShelf: View {
     var focus: FocusState<String?>.Binding
     let onFocusEntry: (ContinueEntry) -> Void
     let onFocusRow: () -> Void
+    let onFocusItem: (MediaItem) -> Void
     let onHold: (MediaItem, CGRect, ContinueEntry?) -> Void
     @EnvironmentObject private var router: TVRouter
     @State private var hold = HoldFlag()
@@ -515,6 +535,7 @@ private struct HomeShelf: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(row.title).font(.system(size: 28, weight: .bold)).foregroundStyle(current ? V1.ink : V1.ink2)
+                .quietZone("title|\(copy)|\(row.id)")
                 .padding(.leading, 120)
                 .animation(.easeOut(duration: 0.25), value: current)
             ScrollView(.horizontal) {
@@ -523,27 +544,27 @@ private struct HomeShelf: View {
                     case .landscape:
                         ForEach(row.entries) { e in
                             Button { if !hold.held { open(e) } } label: { LandscapeCard(entry: e, isNew: row.id == "new") }
-                                .buttonStyle(HomeCard(radius: 16, hold: hold, onHold: { onHold(e.item, $0, e) }) { if $0 { onFocusEntry(e) } })
+                                .buttonStyle(HomeCard(radius: 16, fid: Self.fid(copy, row.id, e.id), hold: hold, onHold: { onHold(e.item, $0, e) }) { if $0 { onFocusEntry(e) } })
                                 .focused(focus, equals: Self.fid(copy, row.id, e.id))
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     case .top10:
                         ForEach(Array(row.items.enumerated()), id: \.element.key) { i, item in
                             Button { if !hold.held { router.openDetail = item } } label: { TopTenCard(rank: i + 1, item: item) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false, hold: hold, onHold: { onHold(item, $0, nil) }) { if $0 { onFocusRow() } })
+                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key), hold: hold, onHold: { onHold(item, $0, nil) }) { if $0 { onFocusRow(); onFocusItem(item) } })
                                 .focused(focus, equals: Self.fid(copy, row.id, item.key))
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     case .collection:
                         ForEach(row.collections) { c in
                             Button { if let f = c.films.first { router.openDetail = f } } label: { CascadeCard(collection: c) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false) { if $0 { onFocusRow() } })
+                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, String(c.id))) { if $0 { onFocusRow(); if let f = c.films.first { onFocusItem(f) } } })
                                 .focused(focus, equals: Self.fid(copy, row.id, String(c.id)))
                         }
                     case .portrait:
                         ForEach(row.items, id: \.key) { item in
                             Button { if !hold.held { router.openDetail = item } } label: { PortraitCard(item: item) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false, hold: hold, onHold: { onHold(item, $0, nil) }) { if $0 { onFocusRow() } })
+                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key), hold: hold, onHold: { onHold(item, $0, nil) }) { if $0 { onFocusRow(); onFocusItem(item) } })
                                 .focused(focus, equals: Self.fid(copy, row.id, item.key))
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
@@ -568,23 +589,31 @@ private struct HomeShelf: View {
 private struct HomeCard: ButtonStyle {
     var radius: CGFloat = 16
     var scales = true
+    /// The card's id for the field: its rect pushes the dots while it is focused, and is a quiet zone.
+    var fid: String? = nil
     var hold: HoldFlag? = nil
     /// Held 480 ms (spec §4.4): the card's frame on screen, for the menu above it.
     var onHold: ((CGRect) -> Void)? = nil
     var onFocus: (Bool) -> Void = { _ in }
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, radius: radius, scales: scales, hold: hold, onHold: onHold, onFocus: onFocus) }
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, radius: radius, scales: scales, fid: fid, hold: hold, onHold: onHold, onFocus: onFocus) }
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
         let radius: CGFloat, scales: Bool
+        let fid: String?
         let hold: HoldFlag?
         let onHold: ((CGRect) -> Void)?
         let onFocus: (Bool) -> Void
         @Environment(\.isFocused) private var focused
+        @Environment(\.homeStage) private var stage
         @State private var timer: Task<Void, Never>?
         @State private var frame = CGRect.zero
         var body: some View {
             configuration.label
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
+                    frame = f
+                    if let fid { stage?.frames[fid] = f; stage?.text["card|" + fid] = f.insetBy(dx: -4, dy: -4) }
+                }
+                .onDisappear { if let fid { stage?.frames[fid] = nil; stage?.text["card|" + fid] = nil } }
                 .onChange(of: configuration.isPressed) { _, down in
                     timer?.cancel()
                     guard down, let onHold, let hold else { return }
@@ -600,7 +629,10 @@ private struct HomeCard: ButtonStyle {
                 .scaleEffect(scales ? (configuration.isPressed ? 1.04 : focused ? 1.09 : 1) : 1)
                 .shadow(color: .black.opacity(scales ? (focused ? 0.65 : 0.45) : 0), radius: focused ? 30 : 13, y: focused ? 28 : 10)
                 .animation(.spring(response: 0.4, dampingFraction: 0.68), value: focused)
-                .onChange(of: focused) { _, f in onFocus(f) }
+                .onChange(of: focused) { _, f in
+                    onFocus(f)
+                    if let fid { if f { stage?.focused = fid } else if stage?.focused == AnyHashable(fid) { stage?.focused = nil } }
+                }
         }
     }
 }

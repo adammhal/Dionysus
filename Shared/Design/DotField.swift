@@ -6,8 +6,28 @@ import SwiftUI
 
 private let lamp = Theme.lamp
 
+/// Where people are in the art (R28, Adam: "that's good"): a Vision person mask laid over the screen where the
+/// backdrop sits. A dot is not drawn where the mask, widened by 3 px, is above .5.
+struct PersonMask {
+    let width: Int, height: Int
+    let values: [UInt8]
+    /// The mask's place on screen (the backdrop's drawn rect).
+    let frame: CGRect
+    func covers(_ x: Float, _ y: Float) -> Bool {
+        let fx = Float(frame.minX), fy = Float(frame.minY), fw = Float(frame.width), fh = Float(frame.height)
+        for (ox, oy) in [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3)] as [(Float, Float)] {
+            let u = (x + ox - fx) / fw, v = (y + oy - fy) / fh
+            guard u >= 0, u < 1, v >= 0, v < 1 else { continue }
+            if values[Int(v * Float(height)) * width + Int(u * Float(width))] > 127 { return true }
+        }
+        return false
+    }
+}
+
 /// The field: every dot a particle with a home, springs back, pushed by the focus (spec section 2).
 final class DotField {
+    /// People in the art: no dots on them.
+    var mask: PersonMask?
     /// Text on screen: once the focus has settled, dots within 34 px fade out (quadratic), over about 0.4 s.
     var clear: [CGRect] = []
     var settled = false
@@ -115,6 +135,7 @@ final class DotField {
             }
             if let Q = quiet, CGFloat(p.x) > Q.minX, CGFloat(p.x) < Q.maxX, CGFloat(p.y) > Q.minY, CGFloat(p.y) < Q.maxY { b *= 0.35 }
             if b < 0.045 { continue }
+            if let m = mask, m.covers(p.x, p.y) { continue }
             let q = Int(min(16, (min(0.8, b * 2) * 16).rounded())), rad = CGFloat(1.1 + 1.4 * min(1, b * 2) + spd * 0.6)
             let rect = CGRect(x: CGFloat(p.x) - rad, y: CGFloat(p.y) - rad, width: rad * 2, height: rad * 2)
             if let pal = palette {
@@ -157,6 +178,7 @@ final class FieldStage {
     var settled = false
     var pointer: CGPoint?
     var quiet: CGRect?
+    var mask: PersonMask?
     /// The field drawn for this stage, so a hand-off can read its dots.
     weak var field: DotField?
     /// The page's dots, where they are now (screen points).
@@ -201,7 +223,7 @@ struct DotFieldView: View {
                 field.clear = Array(stage.text.values)
                 field.settled = stage.settled
                 field.spacing = spacing; field.clearReach = clearReach; field.clearFloor = clearFloor; field.reach = reach
-                field.pointer = stage.pointer; field.quiet = stage.quiet
+                field.pointer = stage.pointer; field.quiet = stage.quiet; field.mask = stage.mask
                 field.step(to: tl.date, focus: stage.focusRect(at: tl.date))
                 field.draw(in: &ctx)
             }

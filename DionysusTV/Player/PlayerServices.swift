@@ -48,14 +48,20 @@ enum PlayRD {
     }
 
     /// Only the video files (no samples or extras under 50 MB).
-    static func selectVideo(id: String) async throws {
+    /// Only the file that will play: a film's largest video, an episode's own file. Selecting every video in a
+    /// pack (9 files in one Spider-Man Blu-ray) asked Real-Debrid for parts it did not hold, so a copy marked ready
+    /// started downloading instead of opening (2026-12-13).
+    static func selectVideo(id: String, match: String? = nil) async throws {
         var info: Info?
         for _ in 0..<20 {
             info = try JSONDecoder().decode(Info.self, from: try await request("/torrents/info/\(id)"))
             if let i = info, !i.files.isEmpty { break }
             try await Task.sleep(for: .milliseconds(250))
         }
-        let ids = (info?.files ?? []).filter { f in videoExt.contains { f.path.lowercased().hasSuffix($0) } && f.bytes > 50_000_000 }.map { String($0.id) }
+        let videos = (info?.files ?? []).filter { f in videoExt.contains { f.path.lowercased().hasSuffix($0) } && f.bytes > 50_000_000 }
+        let mine = match.flatMap { m in videos.first { $0.path.uppercased().replacingOccurrences(of: ".", with: " ").contains(m) } }
+        let one = mine ?? (match == nil ? videos.max { $0.bytes < $1.bytes } : nil)
+        let ids = (one.map { [$0] } ?? videos).map { String($0.id) }
         _ = try await request("/torrents/selectFiles/\(id)", form: ["files": ids.isEmpty ? "all" : ids.joined(separator: ",")])
     }
 
@@ -130,7 +136,7 @@ enum PlayResolve {
     /// One candidate to a stream link, or nil if it is not cached on Real-Debrid.
     static func open(_ c: Candidate, match: String?) async throws -> PlayRD.Stream? {
         let id = try await PlayRD.addMagnet(c.magnet)
-        try await PlayRD.selectVideo(id: id)
+        try await PlayRD.selectVideo(id: id, match: match)
         guard let t = try await PlayRD.waitDownloaded(id: id, within: 6) else { await PlayRD.delete(id: id); return nil }
         return try await PlayRD.stream(for: t, match: match)
     }
