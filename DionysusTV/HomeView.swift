@@ -634,27 +634,32 @@ private struct HomeShelf: View, Equatable {
                     case .landscape:
                         ForEach(row.entries) { e in
                             Button { if !hold.held { open(e) } } label: { LandscapeCard(entry: e, isNew: row.id == "new") }
-                                .buttonStyle(HomeCard(radius: 16, fid: Self.fid(copy, row.id, e.id), hold: hold, onHold: { onHold(e.item, $0, e) }) { if $0 { onFocusEntry(e) } })
+                                .buttonStyle(HomeCard(radius: 16, fid: Self.fid(copy, row.id, e.id), hold: hold, onHold: { onHold(e.item, $0, e) }, onFocus: { if $0 { onFocusEntry(e) } }))
                                 .focused(focus, equals: Self.fid(copy, row.id, e.id))
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     case .top10:
                         ForEach(Array(row.items.enumerated()), id: \.element.key) { i, item in
+                            let lead = NumeralOutline.width("\(i + 1)", size: 200) - 34
                             Button { if !hold.held { router.openDetail = item } } label: { TopTenCard(rank: i + 1, item: item) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key), hold: hold, onHold: { onHold(item, $0, nil) }) { if $0 { onFocusRow(); onFocusItem(item) } })
+                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key), hold: hold, onHold: { onHold(item, $0, nil) },
+                                                      onFocus: { if $0 { onFocusRow(); onFocusItem(item) } },
+                                                      formArt: { CGRect(x: $0.minX + lead, y: $0.minY, width: 220, height: 330) }))
                                 .focused(focus, equals: Self.fid(copy, row.id, item.key))
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     case .collection:
                         ForEach(row.collections) { c in
                             Button { if let f = c.films.first { router.openDetail = f } } label: { CascadeCard(collection: c) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, String(c.id))) { if $0 { onFocusRow(); if let f = c.films.first { onFocusItem(f) } } })
+                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, String(c.id)), onFocus: { if $0 { onFocusRow(); if let f = c.films.first { onFocusItem(f) } } }))
                                 .focused(focus, equals: Self.fid(copy, row.id, String(c.id)))
                         }
                     case .portrait:
                         ForEach(row.items, id: \.key) { item in
                             Button { if !hold.held { router.openDetail = item } } label: { PortraitCard(item: item) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key), hold: hold, onHold: { onHold(item, $0, nil) }) { if $0 { onFocusRow(); onFocusItem(item) } })
+                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key), hold: hold, onHold: { onHold(item, $0, nil) },
+                                                      onFocus: { if $0 { onFocusRow(); onFocusItem(item) } },
+                                                      formArt: { CGRect(x: $0.minX, y: $0.minY, width: 220, height: 330) }))
                                 .focused(focus, equals: Self.fid(copy, row.id, item.key))
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
@@ -692,7 +697,9 @@ private struct HomeCard: ButtonStyle {
     /// Held 480 ms (spec §4.4): the card's frame on screen, for the menu above it.
     var onHold: ((CGRect) -> Void)? = nil
     var onFocus: (Bool) -> Void = { _ in }
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, radius: radius, scales: scales, fid: fid, hold: hold, onHold: onHold, onFocus: onFocus) }
+    /// Form: the part of the card a title opens out of.
+    var formArt: ((CGRect) -> CGRect)? = nil
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, radius: radius, scales: scales, fid: fid, hold: hold, onHold: onHold, onFocus: onFocus, formArt: formArt) }
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
         let radius: CGFloat, scales: Bool
@@ -700,6 +707,7 @@ private struct HomeCard: ButtonStyle {
         let hold: HoldFlag?
         let onHold: ((CGRect) -> Void)?
         let onFocus: (Bool) -> Void
+        let formArt: ((CGRect) -> CGRect)?
         @Environment(\.isFocused) private var focused
         @Environment(\.homeStage) private var stage
         @Environment(\.rowOnScreen) private var onScreen
@@ -714,7 +722,7 @@ private struct HomeCard: ButtonStyle {
                     else if stage?.text["card|" + fid] != nil { stage?.frames[fid] = nil; stage?.text["card|" + fid] = nil }
                 }
                 .onDisappear { if let fid { stage?.frames[fid] = nil; stage?.text["card|" + fid] = nil } }
-                .modifier(FormCard(fid: fid, focused: focused, frame: frame))
+                .modifier(FormCard(fid: fid, focused: focused, whole: frame, art: formArt))
                 .onChange(of: configuration.isPressed) { _, down in
                     timer?.cancel()
                     guard down, let onHold, let hold else { return }

@@ -158,7 +158,7 @@ struct TitleSections: View {
     let playVideo: (TitleInfo.Video) -> Void
     let openReview: (TitleInfo.Review) -> Void
     /// Each section's top in the page's own space, so the page can slide the focused one under the sticky logo.
-    var onTop: (Int, CGFloat) -> Void = { _, _ in }
+    var onTop: (Int, CGRect) -> Void = { _, _ in }
 
     struct Section: Identifiable { let id: String; let title: String }
     var sections: [Section] {
@@ -184,7 +184,7 @@ struct TitleSections: View {
                     row(s.id, n)
                 }
                 .id(s.id)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("titlepage")).minY } action: { onTop(n, $0) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("titlepage")) } action: { onTop(n, $0) }
             }
         }
         .padding(.bottom, 160)

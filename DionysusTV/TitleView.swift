@@ -85,7 +85,8 @@ struct TitleView: View {
     /// v1.9: the sections below the keys, the source Play will use, and the icon keys' state.
     @State private var info: TitleInfo?
     @FocusState private var sfocus: SectionSpot?
-    @State private var tops: [Int: CGFloat] = [:]
+    @State private var tops: [Int: CGRect] = [:]
+    @Environment(\.fieldsPaused) private var fieldsPaused
     @State private var planned: Torrent?
     @State private var watched = false
     @State private var favourite = false
@@ -95,11 +96,14 @@ struct TitleView: View {
     @Environment(\.formBack) private var formBack
     @State private var ratings = Ratings()
     @State private var mine: Int?
-    private var inSections: Bool { sfocus != nil }
-    /// The focused section's title lands at 290, under the sticky logo.
+    private var inSections: Bool { sfocus != nil || debugSection != nil }
+    /// The focused section sits in the middle of the screen (Adam, 2026-12-14: whatever you are on is centred).
+    @State private var debugSection: Int?
     private var pageShift: CGFloat {
-        guard case .cell(let s, _)? = sfocus, let y = tops[s] else { return 0 }
-        return min(0, 290 - y)
+        var at: Int?
+        if case .cell(let s, _)? = sfocus { at = s } else { at = debugSection }
+        guard let s = at, let r = tops[s] else { return 0 }
+        return min(0, 540 - r.midY)
     }
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
@@ -130,6 +134,8 @@ struct TitleView: View {
                     .opacity(inSections ? 0.2 : 1)
                     .animation(V1.fade, value: inSections)
                 DotFieldView(stage: stage, art: model.item.backdropPath ?? model.item.posterPath)
+                    // stopped, not only hidden, while the sections are up
+                    .environment(\.fieldsPaused, fieldsPaused || inSections)
                     .opacity(inSections ? 0 : 1)
                     .animation(V1.fade, value: inSections)
                 if model.item.isShow {
@@ -210,7 +216,15 @@ struct TitleView: View {
             // -focus sources|trailer|resume: put focus on a key at launch, for simulator screenshots
             if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-focus"), i + 1 < ProcessInfo.processInfo.arguments.count {
                 try? await Task.sleep(for: .seconds(1.5))
-                focus = ["sources": .sources, "trailer": .trailer][ProcessInfo.processInfo.arguments[i + 1]] ?? .resume
+                let w = ProcessInfo.processInfo.arguments[i + 1]
+                // -focus section<n>: a section, to check where the page puts it
+                if w.hasPrefix("section"), let n = Int(w.dropFirst(7)) {
+                    for _ in 0..<20 where info == nil { try? await Task.sleep(for: .milliseconds(500)) }
+                    try? await Task.sleep(for: .seconds(1))
+                    debugSection = n
+                    log("focus: section \(n) -> \(String(describing: sfocus)), shift \(pageShift)")
+                }
+                else { focus = ["sources": .sources, "trailer": .trailer][w] ?? .resume; try? await Task.sleep(for: .milliseconds(300)); log("focus: \(w) -> \(String(describing: focus))") }
             }
             #endif
             #if DEBUG
@@ -274,8 +288,10 @@ struct TitleView: View {
                 if let note = releaseNote {
                     Text(note).font(.system(size: 24, weight: .semibold)).foregroundStyle(tint)
                 }
+                // fades in once it is complete, rather than swapping a short line for a long one
                 Text(metaLine).font(.system(size: 24, weight: .medium)).foregroundStyle(V1.ink2)
-                    .contentTransition(.opacity)
+                    .opacity(info == nil ? 0 : 1)
+                    .animation(V1.fade, value: info == nil)
             }
             .lineLimit(1)
             .frame(height: 36, alignment: .leading)
@@ -317,16 +333,17 @@ struct TitleView: View {
             }
             .coordinateSpace(name: "titlepage")
             .offset(y: pageShift)
-            .animation(slide, value: pageShift)
+            // critically damped: the page settles without bouncing past and back
+            .animation(.smooth(duration: 0.5), value: pageShift)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
-            .mask {
-                // the sticky logo's band: clear to 205, solid by 272, only once the page has moved
-                LinearGradient(stops: [.init(color: .white.opacity(inSections ? 0 : 1), location: 0),
-                                       .init(color: .white.opacity(inSections ? 0 : 1), location: 205 / size.height),
-                                       .init(color: .white, location: 272 / size.height), .init(color: .white, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    .animation(V1.fade, value: inSections)
-            }
+            // the sticky logo's band: the rows go under the page colour, solid to 205, clear by 272. Painted over the
+            // page, not a mask: a mask drew the whole page off screen every frame
+            LinearGradient(stops: [.init(color: V1.page, location: 0), .init(color: V1.page, location: 205 / 272), .init(color: V1.page.opacity(0), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(width: size.width, height: 272)
+                .opacity(inSections ? 1 : 0)
+                .animation(V1.fade, value: inSections)
+                .allowsHitTesting(false)
             TitleMark(item: model.item, maxWidth: 320, maxHeight: 64)
                 .frame(width: 320, height: 64, alignment: .leading)
                 .offset(x: 120, y: 58)
@@ -750,81 +767,48 @@ struct V1ActionRow: View {
     private let h: CGFloat = 66, r: CGFloat = 17
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            HStack(spacing: 16) {
-                Button(action: play) {
-                    Label(label, systemImage: "play.fill").font(.system(size: 24, weight: .semibold)).keyInk()
-                        .frame(width: 320, height: h)
-                }
-                .v1Key(primary: true, tint: tint, corner: r)
-                .focused(focus, equals: .resume)
-                // not released: grey, and disabled so focus skips it
-                .disabled(panel || !playable)
-                .opacity(playable ? 1 : 0.38)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.resume] = $0 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { resumeWidth = $0 }
-                // the Sources key's own size (the system glass adds its insets), so the icon keys never overlap it
-                Color.clear.frame(width: keyWidth, height: h)
-                // the gap before the icon keys
-                Color.clear.frame(width: 12, height: h)
-                ForEach(Array(icons.enumerated()), id: \.element.id) { i, k in
-                    Button(action: k.action) {
-                        Image(systemName: k.on ? k.symbol + ".fill" : k.symbol)
-                            .font(.system(size: 30, weight: .regular))
-                            .foregroundStyle(k.on ? tint : Color.white)
-                            .contentTransition(.symbolEffect(.replace))
-                            .frame(width: h, height: h)
-                    }
-                    .v1Key(primary: false, tint: tint, corner: h / 2)
-                    .focused(focus, equals: .icon(i))
-                    .disabled(panel)
-                }
+        // one row, each key in its own slot: the Sources key is a plain glass key now (its morph id, kept from the
+        // old panel, made the glass trail the page by its own animation, 2026-12-14)
+        HStack(spacing: 16) {
+            Button(action: play) {
+                Label(label, systemImage: "play.fill").font(.system(size: 24, weight: .semibold)).keyInk()
+                    .frame(width: 320, height: h)
             }
-            .opacity(panel ? 0.25 : 1).scaleEffect(panel ? 0.97 : 1, anchor: .leading)
-            .animation(.bouncy(duration: 0.45), value: panel)
-            keyOrPanel
-                // the Sources key's focus lift, on the whole glass group (see ClearGlassKey)
-                .scaleEffect(focus.wrappedValue == .sources && !panel ? 1.06 : 1, anchor: .center)
-                .animation(.spring(response: 0.3, dampingFraction: 0.75), value: focus.wrappedValue == .sources)
-                .offset(x: keyX)
-        }
-    }
-
-    /// The key sits right of Resume; the open panel keeps its right edge there and grows up and to the left.
-    @State private var resumeWidth: CGFloat = 300
-    @State private var keyWidth: CGFloat = 76
-    private var keyX: CGFloat { panel ? max(-60, resumeWidth + 16 + h - 600) : resumeWidth + 16 }
-
-    @ViewBuilder private var keyOrPanel: some View {
-        V1GlassContainer {
-            if panel {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Sources").font(.system(size: 27, weight: .semibold)).frame(height: h)
-                    if let m = sources {
-                        PanelRows(model: m, focus: focus, all: all)
-                    }
+            .v1Key(primary: true, tint: tint, corner: r)
+            .focused(focus, equals: .resume)
+            // not released: grey, and disabled so focus skips it
+            .disabled(!playable)
+            .opacity(playable ? 1 : 0.38)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.resume] = $0 }
+            Button { openSources() } label: {
+                HStack(spacing: 14) {
+                    Text("Sources").font(.system(size: 24, weight: .semibold))
+                    // the meter's slot is always there, so the keys after it never move when it arrives
+                    QualityMeter(tier: meter?.tier ?? 0, colour: art).opacity(meter == nil ? 0 : 1)
+                    Text(meter?.res ?? "1080p").font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(meter?.tier == 4 ? tint : Color.white)
+                        .frame(width: 66, alignment: .leading)
+                        .opacity(meter == nil ? 0 : 1)
                 }
-                .padding(.horizontal, 24).padding(.bottom, 16)
-                .frame(width: 600, alignment: .leading)
-                .v1Glass(tint: V1.page.opacity(0.35), corner: 34, clear: false, id: "src", in: ns)
-            } else {
-                Button { openSources() } label: {
-                    HStack(spacing: 14) {
-                        Text("Sources").font(.system(size: 24, weight: .semibold))
-                        if let meter {
-                            QualityMeter(tier: meter.tier, colour: art)
-                            Text(meter.res).font(.system(size: 22, weight: .semibold))
-                                .foregroundStyle(meter.tier == 4 ? tint : Color.white)
-                        }
-                    }
-                    .keyInk()
-                    .padding(.horizontal, 28).frame(height: h)
-                    .animation(V1.fade, value: meter)
+                .keyInk()
+                .padding(.horizontal, 28).frame(height: h)
+                .animation(V1.fade, value: meter)
+            }
+            .v1Key(primary: false, tint: tint, corner: r)
+            .focused(focus, equals: .sources)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.sources] = $0 }
+            // the gap before the icon keys
+            Color.clear.frame(width: 12, height: h)
+            ForEach(Array(icons.enumerated()), id: \.element.id) { i, k in
+                Button(action: k.action) {
+                    Image(systemName: k.on ? k.symbol + ".fill" : k.symbol)
+                        .font(.system(size: 30, weight: .regular))
+                        .foregroundStyle(k.on ? tint : Color.white)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: h, height: h)
                 }
-                .v1Key(primary: false, tint: tint, corner: r, id: "src", in: ns)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keyWidth = $0 }
-                .focused(focus, equals: .sources)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { [stage] in stage.frames[TitleView.Spot.sources] = $0 }
+                .v1Key(primary: false, tint: tint, corner: h / 2)
+                .focused(focus, equals: .icon(i))
             }
         }
     }

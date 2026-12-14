@@ -32,6 +32,10 @@ final class FormState {
     @ObservationIgnored private var dimStart = 1.0
     @ObservationIgnored private var dir = 1.0
     @ObservationIgnored private var speed = 1.0
+    /// An arrow during the close: everything settles where it is in 0.22 s (the dots fade in place; chasing a card
+    /// that Home was already moving looked wrong, Adam 2026-12-14).
+    private(set) var cut: Double?
+    @ObservationIgnored private var cutQ = 0.0
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var last: CFTimeInterval = 0
     @ObservationIgnored private var dotsTask: Task<Void, Never>?
@@ -101,11 +105,11 @@ final class FormState {
     }
 
     /// An arrow during the close: Home already has input; the close finishes in about .6 s.
-    func hurry() { if phase == .closing { speed = 1 / 0.32 } }
+    func hurry() { if phase == .closing, cut == nil { cutQ = q; cut = 0 } }
 
     private func finishClose() {
         stack = []; dots = []; hiddenFid = nil
-        phase = .idle; p = 1; q = 0
+        phase = .idle; p = 1; q = 0; cut = nil
         stop()
     }
 
@@ -130,8 +134,14 @@ final class FormState {
             if p >= 1 { phase = .open; stop() }
             if p <= 0, dir < 0 { finishClose() }
         case .closing:
-            q = min(1, q + speed * dt / 1.9)
-            if q >= 1 { finishClose() }
+            if let c = cut {
+                let n = min(1, c + dt / 0.22)
+                cut = n
+                if n >= 1 { finishClose() }
+            } else {
+                q = min(1, q + speed * dt / 1.9)
+                if q >= 1 { finishClose() }
+            }
         default: stop()
         }
     }
@@ -144,14 +154,18 @@ final class FormState {
         case .idle: return 1
         case .opening: return p >= 0.8 ? 0 : dimStart + (0.28 - dimStart) * ramp(p, 0.12, 0.40)
         case .open: return 0
-        case .closing: return q < 0.26 ? 0 : 0.28 + 0.72 * ramp(q, 0.26, 0.70)
+        case .closing:
+            let base = q < 0.26 ? 0 : 0.28 + 0.72 * ramp(q, 0.26, 0.70)
+            return cut.map { base + (1 - base) * $0 } ?? base
         }
     }
     /// The page as a whole.
     var pageAlpha: Double {
         switch phase {
-        case .opening: return ease(ramp(p, 0.46, 0.80))
-        case .closing: return 1 - ease(ramp(q, 0.36, 0.72))
+        // never quite zero while opening: tvOS will not focus an invisible view, and with nothing focused Back
+        // left the app instead of reversing the opening (Adam, 2026-12-14)
+        case .opening: return max(0.02, ease(ramp(p, 0.46, 0.80)))
+        case .closing: return (1 - ease(ramp(q, 0.36, 0.72))) * (1 - (cut ?? 0))
         default: return 1
         }
     }
@@ -162,7 +176,7 @@ final class FormState {
             switch part {
             case .logo: return dots.isEmpty ? ramp(p, 0.62, 0.86) : ramp(p, 0.78, 0.96)
             case .meta: return ramp(p, 0.70, 0.84)
-            case .keys: return ramp(p, 0.74, 0.88)
+            case .keys: return max(0.02, ramp(p, 0.74, 0.88))
             case .overview: return ramp(p, 0.78, 0.92)
             case .ratings: return ramp(p, 0.82, 0.96)
             case .sections: return ramp(p, 0.86, 1.0)
@@ -184,7 +198,7 @@ final class FormState {
         switch phase {
         case .opening: return 1 - ramp(p, 0, 0.12)
         case .open: return 0
-        case .closing: return ramp(q, 0.74, 0.96)
+        case .closing: let a = ramp(q, 0.74, 0.96); return cut.map { a + (1 - a) * $0 } ?? a
         case .idle: return 1
         }
     }
@@ -213,6 +227,7 @@ final class FormState {
             guard a > 0.001 else { return nil }
             return (curve(d.origin, d.target, d.bend, t), a)
         case .closing:
+            let q = cut == nil ? self.q : cutQ
             let card = hiddenFid.flatMap { cardRects[$0] }
             // the dots follow the card's live place if Home's rows moved
             let home: CGPoint
@@ -221,7 +236,7 @@ final class FormState {
                                y: c.minY + (d.origin.y - first.minY) / max(1, first.height) * c.height)
             } else { home = d.origin }
             let t = ease(min(1, max(0, (q - 0.26 - (d.delay - 0.04) * 0.6) / 0.40)))
-            let a = ramp(q, 0.12, 0.26) * (1 - ramp(q, 0.80, 0.96))
+            let a = ramp(q, 0.12, 0.26) * (1 - ramp(q, 0.80, 0.96)) * (1 - (cut ?? 0))
             guard a > 0.001 else { return nil }
             return (curve(d.target, home, -d.bend, t), a)
         case .idle: return nil
@@ -441,7 +456,10 @@ struct FormDim: ViewModifier {
 struct FormCard: ViewModifier {
     let fid: String?
     let focused: Bool
-    let frame: CGRect
+    let whole: CGRect
+    /// The part of the card the dots come out of (the poster, not the Top 10 numeral or the words under it).
+    var art: ((CGRect) -> CGRect)? = nil
+    private var frame: CGRect { art?(whole) ?? whole }
     @State private var form = FormState.shared
     func body(content: Content) -> some View {
         content
@@ -451,10 +469,11 @@ struct FormCard: ViewModifier {
                 if f { form.lastCard = (fid, frame); form.lastCardRect = frame }
                 else if form.lastCard?.fid == fid, form.phase == .idle { form.lastCard = nil }
             }
-            .onChange(of: frame) { _, r in
+            .onChange(of: whole) { _, _ in
+                let r = frame
                 guard let fid else { return }
                 if focused { form.lastCard = (fid, r); if form.phase == .idle { form.lastCardRect = r } }
-                if form.hiddenFid == fid { form.cardRects[fid] = r }
+                if form.hiddenFid == fid, form.cut == nil { form.cardRects[fid] = r }
             }
     }
 }
