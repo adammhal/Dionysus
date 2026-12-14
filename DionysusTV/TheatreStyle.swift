@@ -148,11 +148,15 @@ struct TitleMark: View {
     /// first time it drew, a 140 ms stall in the middle of Form's opening (2026-12-14).
     @State private var logo: UIImage?
     @State private var looked = false
+    @Environment(\.formTop) private var formTop
 
     var body: some View {
         Group {
             if let logo {
-                Image(uiImage: logo).resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
+                Image(uiImage: logo).resizable().scaledToFit()
+                    // Form's dots land exactly where this is drawn
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if formTop { FormState.shared.logoRect = $0 } }
+                    .frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
                     .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
             } else {
                 // v1.7 item 8: no logo (or one that fails) leaves the title in words, never an empty slot

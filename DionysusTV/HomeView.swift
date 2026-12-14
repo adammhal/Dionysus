@@ -102,6 +102,17 @@ final class HomeModel: ObservableObject {
     private static let collectionNames = ["The Dark Knight Collection", "Dune Collection", "Star Wars Collection", "The Lord of the Rings Collection",
                                           "Jurassic Park Collection", "Spider-Man (Avengers) Collection", "John Wick Collection", "Mission: Impossible Collection"]
 
+    /// Show themes, three a day.
+    private static let showThemes: [(String, String)] = [
+        ("Binge-Worthy Dramas", "with_genres=18&sort_by=popularity.desc&vote_count.gte=500&vote_average.gte=7.5"),
+        ("Crime and Mystery", "with_genres=80%7C9648&sort_by=popularity.desc&vote_count.gte=300"),
+        ("Comfort Comedies", "with_genres=35&sort_by=popularity.desc&vote_count.gte=400&vote_average.gte=7"),
+        ("Sci-Fi and Fantasy Worlds", "with_genres=10765&sort_by=vote_average.desc&vote_count.gte=800"),
+        ("Short Seasons", "with_type=2&sort_by=popularity.desc&vote_count.gte=300"),
+        ("Animated Series", "with_genres=16&sort_by=vote_average.desc&vote_count.gte=600"),
+        ("Docuseries", "with_genres=99&sort_by=popularity.desc&vote_count.gte=100"),
+    ]
+
     /// Themed rows: moods and angles. Nine a day, rotating daily (spec §3.9).
     private static let themes: [(String, String)] = [
         ("Late-Night Thrillers", "with_genres=53&sort_by=vote_average.desc&vote_count.gte=500"),
@@ -121,9 +132,11 @@ final class HomeModel: ObservableObject {
     private func fetch() async {
         let api = APIService.shared
         async let trendingMovies = try? api.fetchMovies(from: "/trending/movie/week")
+        async let trendingShows = try? api.fetchTVShows(from: "/trending/tv/week")
         async let trakt: Void = TraktDiscover.shared.refresh()
         async let cw = loadContinue()
         let tm = await trendingMovies ?? []
+        let ts = await trendingShows ?? []
         _ = await trakt
         let cont = await cw
         continueItems = cont
@@ -142,6 +155,19 @@ final class HomeModel: ObservableObject {
             if let movies = found[i], !movies.isEmpty {
                 themed.append(HomeRow(id: "theme-\(t.0)", title: t.0, shape: .portrait, items: movies.map(MediaItem.movie)))
             }
+        }
+        // shows too (Home had none outside For You and New Episodes): three show themes a day, one after every
+        // second film theme
+        let showPicks = (0..<3).map { Self.showThemes[(day + $0) % Self.showThemes.count] }
+        let showFound = await withTaskGroup(of: (Int, [TVShow]).self) { g in
+            for (i, t) in showPicks.enumerated() { g.addTask { (i, (try? await api.discoverShows(t.1)) ?? []) } }
+            var r: [Int: [TVShow]] = [:]
+            for await (i, m) in g { r[i] = m }
+            return r
+        }
+        for (i, t) in showPicks.enumerated().reversed() {
+            guard let shows = showFound[i], !shows.isEmpty else { continue }
+            themed.insert(HomeRow(id: "show-theme-\(t.0)", title: t.0, shape: .portrait, items: shows.map(MediaItem.tvShow)), at: min(themed.count, 2 + i * 3))
         }
         // Because You Watched, from Trakt movie history, as one of the themed rows
         let history = await TraktService.shared.fetchHistory("movies", limit: 30)
@@ -183,6 +209,7 @@ final class HomeModel: ObservableObject {
         let fresh = await newEpisodes()
         if !fresh.isEmpty { out.append(HomeRow(id: "new", title: "New Episodes", shape: .landscape, items: fresh.map(\.item), entries: fresh)) }
         if !tm.isEmpty { out.append(HomeRow(id: "top10", title: "Top 10 This Week", shape: .top10, items: tm.prefix(10).map(MediaItem.movie))) }
+        if !ts.isEmpty { out.append(HomeRow(id: "top10-shows", title: "Top 10 Shows This Week", shape: .top10, items: ts.prefix(10).map(MediaItem.tvShow))) }
         let forYou = TraktDiscover.shared.recommended
         if !forYou.isEmpty { out.append(HomeRow(id: "foryou", title: "For You", shape: .portrait, items: forYou)) }
         out += themed.prefix(3)

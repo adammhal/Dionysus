@@ -61,6 +61,7 @@ final class FormState {
             dimStart = 1
         }
         let card = lastCard
+        logoRect = nil
         hiddenFid = card?.fid
         stack = [Entry(item: item)]
         dots = []
@@ -219,10 +220,11 @@ final class FormState {
     // MARK: the dots
 
     private func makeDots(_ logo: FormLogo.Target, item: MediaItem, from card: CGRect) -> [FormDot] {
+        guessRect = logo.rect
         var rng = SeededRandom(seed: UInt64(abs(item.id)) &+ 7)
         return logo.points.map { t in
             let o = CGPoint(x: card.minX + CGFloat(rng.next()) * card.width, y: card.minY + CGFloat(rng.next()) * card.height)
-            return FormDot(origin: o, target: t.point, colour: t.colour,
+            return FormDot(origin: o, uv: t.uv, colour: t.colour,
                            delay: 0.04 + rng.next() * 0.26, bend: (rng.next() - 0.5) * 0.7, size: 2.2 + rng.next() * 1.2)
         }
     }
@@ -236,7 +238,7 @@ final class FormState {
             let t = ease(min(1, max(0, (pp - d.delay) / span)))
             let a = ramp(pp, 0, 0.06) * (1 - ramp(pp, 0.80, 0.96))
             guard a > 0.001 else { return nil }
-            return (curve(d.origin, d.target, d.bend, t), a)
+            return (curve(d.origin, target(d), d.bend, t), a)
         case .closing:
             let q = cut == nil ? self.q : cutQ
             let card = hiddenFid.flatMap { cardRects[$0] }
@@ -249,11 +251,19 @@ final class FormState {
             let t = ease(min(1, max(0, (q - 0.26 - (d.delay - 0.04) * 0.6) / 0.40)))
             let a = ramp(q, 0.12, 0.26) * (1 - ramp(q, 0.80, 0.96)) * (1 - (cut ?? 0))
             guard a > 0.001 else { return nil }
-            return (curve(d.target, home, -d.bend, t), a)
+            return (curve(target(d), home, -d.bend, t), a)
         case .idle: return nil
         }
     }
     @ObservationIgnored var lastCardRect: CGRect?
+    /// Where the real logo is drawn on the page (reported by TitleMark); the dots land on exactly that. Until it is
+    /// drawn, where the page's logo slot puts it.
+    @ObservationIgnored var logoRect: CGRect?
+    @ObservationIgnored private var guessRect: CGRect = FormLogo.slot
+    private func target(_ d: FormDot) -> CGPoint {
+        let r = logoRect ?? guessRect
+        return CGPoint(x: r.minX + d.uv.x * r.width, y: r.minY + d.uv.y * r.height)
+    }
 
     private func curve(_ a: CGPoint, _ b: CGPoint, _ bend: Double, _ t: Double) -> CGPoint {
         let mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2
@@ -270,7 +280,7 @@ private final class Ticker: NSObject {
     @MainActor @objc func tick(_ l: CADisplayLink) { owner?.tick(l.timestamp) }
 }
 
-struct FormDot { let origin: CGPoint; let target: CGPoint; let colour: Color; let delay: Double; let bend: Double; let size: Double }
+struct FormDot { let origin: CGPoint; let uv: CGPoint; let colour: Color; let delay: Double; let bend: Double; let size: Double }
 
 func ramp(_ x: Double, _ a: Double, _ b: Double) -> Double { min(1, max(0, (x - a) / (b - a))) }
 func ease(_ t: Double) -> Double { t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2 }
@@ -286,7 +296,8 @@ struct SeededRandom {
 /// Where the logo sits on the title page (v1.9 board: a 560 x 180 slot at 120, 170, bottom left), and points on
 /// it with the colour of the pixel each one lands on. Dark strokes are lifted to OKLCH L .66 (spec §6.1).
 enum FormLogo {
-    struct Point { let point: CGPoint; let colour: Color }
+    /// A point on the logo, as a fraction of its width and height, so it lands wherever the real logo is drawn.
+    struct Point { let uv: CGPoint; let colour: Color }
     struct Target { let rect: CGRect; let points: [Point] }
     static let slot = CGRect(x: 120, y: 170, width: 560, height: 180)
 
@@ -338,38 +349,46 @@ enum FormLogo {
     }
 
     nonisolated static func sample(_ cg: CGImage, in rect: CGRect) -> [Point] {
-        var step: CGFloat = 6
+        var step: CGFloat = 4
         var out: [Point] = []
-        for _ in 0..<3 {
+        for _ in 0..<5 {
             out = grid(cg, rect: rect, step: step)
-            if out.count <= 1400 { break }
-            step += 2
+            if out.count <= 1800 { break }
+            step += 1
         }
         return out
     }
 
+    /// One point per cell where the logo has ink. Each cell is read at 3 x 3 and keeps its strongest pixel, so a
+    /// thin line (Dune's "PART TWO") still gets its dots instead of averaging away.
     nonisolated private static func grid(_ cg: CGImage, rect: CGRect, step: CGFloat) -> [Point] {
         let cols = max(1, Int(rect.width / step)), rows = max(1, Int(rect.height / step))
-        var px = [UInt8](repeating: 0, count: cols * rows * 4)
-        guard let ctx = CGContext(data: &px, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: cols * 4,
+        let k = 3, W = cols * k, H = rows * k
+        var px = [UInt8](repeating: 0, count: W * H * 4)
+        guard let ctx = CGContext(data: &px, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
-        ctx.interpolationQuality = .medium
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cols, height: rows))
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: W, height: H))
         var out: [Point] = []
         for y in 0..<rows {
             for x in 0..<cols {
-                let i = (y * cols + x) * 4
-                let a = Double(px[i + 3]) / 255
-                guard a > 0.5 else { continue }
+                var best = 0, bi = 0
+                for dy in 0..<k { for dx in 0..<k {
+                    let i = ((y * k + dy) * W + (x * k + dx)) * 4
+                    if Int(px[i + 3]) > best { best = Int(px[i + 3]); bi = i }
+                } }
+                let a = Double(best) / 255
+                guard a > 0.4 else { continue }
                 // un-premultiply, then lift dark strokes so they read on the black page
-                var r = Double(px[i]) / a, g = Double(px[i + 1]) / a, b = Double(px[i + 2]) / a
+                var r = Double(px[bi]) / a, g = Double(px[bi + 1]) / a, b = Double(px[bi + 2]) / a
                 var (L, A, B) = OK.lab(r, g, b)
                 if L < 0.66 { L = 0.66 }
                 let lin = OK.rgb(L, A, B)
                 r = OK.srgb(min(1, max(0, lin.0))); g = OK.srgb(min(1, max(0, lin.1))); b = OK.srgb(min(1, max(0, lin.2)))
-                // CGContext rows run bottom-up
-                let pt = CGPoint(x: rect.minX + (CGFloat(x) + 0.5) * step, y: rect.minY + (CGFloat(rows - 1 - y) + 0.5) * step)
-                out.append(Point(point: pt, colour: Color(red: r / 255, green: g / 255, blue: b / 255)))
+                // the bitmap's first row is the logo's top row (flipping it drew the logo upside down: "D∩UE", with
+                // "PART TWO" mirrored above it, 2026-12-14)
+                let uv = CGPoint(x: (CGFloat(x) + 0.5) / CGFloat(cols), y: (CGFloat(y) + 0.5) / CGFloat(rows))
+                out.append(Point(uv: uv, colour: Color(red: r / 255, green: g / 255, blue: b / 255)))
             }
         }
         return out
@@ -392,7 +411,9 @@ struct FormHost: View {
                     .opacity(top ? 1 : 0)
                     .disabled(!top || form.phase == .closing)
             }
-            if form.animating { FormDots() }
+            // pinned to the screen like the page (its container sits 30 pt off): the dots, the card and the logo all
+            // use screen points, so the dots land 1 to 1 on the logo (they were 30 pt above it, 2026-12-14)
+            if form.animating { FormDots().modifier(PinToScreen()) }
         }
         .ignoresSafeArea()
     }
