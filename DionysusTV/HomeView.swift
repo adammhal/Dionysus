@@ -281,6 +281,7 @@ struct HomeView: View {
     }
 
     var body: some View {
+        let _ = { hf.stage = stage; hf.order = rows.map(\.id) }()
         NavigationStack(path: $path) {
             ZStack(alignment: .topLeading) {
                 V1.page.ignoresSafeArea()
@@ -900,7 +901,25 @@ struct NumeralOutline: Shape {
 /// Focus and scroll state for Home, watched only by the parts that show it.
 @MainActor
 final class HomeFocus: ObservableObject {
-    @Published var row: String?
+    @Published var row: String? { didSet { if row != oldValue { moved() } } }
+    weak var stage: FieldStage?
+    /// The row ids of one pass, in order, for the rail.
+    var order: [String] = []
+    private var moves: [Date] = []
+    private var settle: Task<Void, Never>?
+    /// Three or more rows inside 0.8 s is flying: the field shows the rail until it rests for 0.65 s.
+    private func moved() {
+        let now = Date()
+        moves = moves.filter { now.timeIntervalSince($0) < 0.8 } + [now]
+        guard let r = row, let id = r.split(separator: "|").last.map(String.init), let i = order.firstIndex(of: id) else { return }
+        if moves.count >= 3 || stage?.rail != nil { stage?.rail = (order.count, i) }
+        settle?.cancel()
+        settle = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            self?.stage?.rail = nil; self?.moves = []
+        }
+    }
     @Published var heroID: String?
     @Published var depth: Double = 0
     /// The field's art: set once focus rests a moment, not on every card passed while flying through (each change
