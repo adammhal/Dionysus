@@ -66,8 +66,11 @@ final class SurfaceView: UIView, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
         // only while nothing of the player holds focus; otherwise the normal path has it
         guard catchers.contains(where: { $0 === g }) else { return true }
-        let focused = UIScreen.main.focusedView
-        return !(isFocused || (focused != nil && superview.map { focused!.isDescendant(of: $0) } == true))
+        // UIScreen.focusedView asserts on tvOS (it crashed the app on the first press); ask the window's focus system
+        guard let w = window, let item = UIFocusSystem.focusSystem(for: w)?.focusedItem else { return true }
+        if isFocused { return false }
+        if let v = item as? UIView, let root = superview, v.isDescendant(of: root) { return false }
+        return true
     }
     @objc private func caughtMenu() { log("remote: Back caught with focus lost"); _ = h?.onMenu() }
     @objc private func caughtPlay() { log("remote: Play/Pause caught with focus lost"); h?.onPlayPause() }
