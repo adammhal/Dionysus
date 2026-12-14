@@ -733,6 +733,36 @@ struct PlayerHost: View {
                 .disabled(sheetOpen)
             controls
             if sheetOpen { sheet.transition(.opacity.combined(with: .offset(y: 30))) }
+            // once the picture has landed the page under it is hidden and its field stopped
+            Color.clear.frame(width: 0, height: 0).task {
+                while !dots.landed { try? await Task.sleep(for: .milliseconds(250)); if Task.isCancelled { return } }
+                try? await Task.sleep(for: .milliseconds(600))
+                if !leaving { router.pageAway = true }
+            }
+            #if DEBUG
+            // -sheetCycle: open the sheet once playing and step through its tabs, logging dropped frames
+            Color.clear.frame(width: 0, height: 0).task {
+                guard ProcessInfo.processInfo.arguments.contains("-sheetCycle") else { return }
+                while !dots.landed { try? await Task.sleep(for: .milliseconds(300)) }
+                try? await Task.sleep(for: .seconds(3))
+                Hitch.shared.start()
+                Hitch.shared.label = "closed"
+                try? await Task.sleep(for: .seconds(4))
+                Hitch.shared.label = "open"; openSheet()
+                try? await Task.sleep(for: .seconds(4))
+                let only: [Int]? = { let a = ProcessInfo.processInfo.arguments; return a.firstIndex(of: "-sheetTabs").flatMap { $0 + 1 < a.count ? a[$0 + 1].split(separator: ",").compactMap { Int($0) } : nil } }()
+                for round in 0..<(only == nil ? 3 : 2) {
+                    for i in only ?? Array((0..<tabs.count)) + (0..<tabs.count).reversed() {
+                        Hitch.shared.label = "switch r\(round)"
+                        sheetFocus = .tab(i)
+                        try? await Task.sleep(for: .milliseconds(1400))
+                    }
+                }
+                Hitch.shared.label = "open idle"
+                try? await Task.sleep(for: .seconds(4))
+                Hitch.shared.flush(); log("hitch: done")
+            }
+            #endif
             Color.clear.frame(width: 0, height: 0).onChange(of: keyFocus) { old, f in
                 dots.barFocused = f == nil
                 if f == nil, old != nil { menuFrom = old; menuAt = Date() }
@@ -1306,6 +1336,7 @@ struct PlayerHost: View {
         if dots.scrubPos != nil { cancelScrub(); poke(); return }
         guard !leaving else { return }
         leaving = true
+        router.pageAway = false
         session.stop()
         var t = Transaction(); t.disablesAnimations = true
         // the dots (the sphere, or the scrubber) go back into the page's field, each to its own place, as the
@@ -1365,7 +1396,7 @@ final class ThumbStore: ObservableObject {
     /// Points the store at a title's own folder (a new episode in the same player gets its own pictures).
     func open(_ key: String) {
         let safe = key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-        onDisk = []; order = []; images = [:]
+        onDisk = []; order = []; images = [:]; reading = []
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("thumbs/" + safe, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // only the list of what is on disk, off the main thread; each picture is read when it is shown. Reading
@@ -1380,22 +1411,46 @@ final class ThumbStore: ObservableObject {
     private var onDisk = Set<Int>()
     private var order: [Int] = []
     /// A picture in memory, or read from disk now (a small JPEG); at most 90 kept decoded.
+    /// In memory, or nil. A picture on disk is read and decoded off the main thread and arrives with a version
+    /// bump: reading it here, in a view's body, stalled frames (every new picture redrew every thumb, and each one
+    /// searched and decoded its neighbours from disk).
     private func picture(_ b: Int) -> CGImage? {
         if let i = images[b] { return i }
-        guard onDisk.contains(b), let src = CGImageSourceCreateWithURL(dir.appendingPathComponent("\(b).jpg") as CFURL, nil),
-              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        hold(b, cg)
-        return cg
+        if onDisk.contains(b) { readDisk(b) }
+        return nil
+    }
+    private var reading: Set<Int> = []
+    private func readDisk(_ b: Int) {
+        guard !reading.contains(b) else { return }
+        reading.insert(b)
+        let url = dir.appendingPathComponent("\(b).jpg")
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let opts = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            let cg = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, opts) }
+            await MainActor.run {
+                guard let self else { return }
+                self.reading.remove(b)
+                if let cg { self.hold(b, cg); self.bump() } else { self.onDisk.remove(b) }
+            }
+        }
+    }
+    /// One redraw per frame at most, however many pictures land in it.
+    private var bumping = false
+    private func bump() {
+        guard !bumping else { return }
+        bumping = true
+        Task { @MainActor in self.bumping = false; self.version &+= 1 }
     }
     private func hold(_ b: Int, _ cg: CGImage) {
-        images[b] = cg; order.append(b)
-        if order.count > 90 { let old = order.removeFirst(); if old != b { images[old] = nil } }
+        if images[b] == nil { order.append(b) }
+        images[b] = cg
+        if order.count > 240 { let old = order.removeFirst(); if old != b { images[old] = nil } }
     }
     /// The nearest picture to a moment, for Ambient.
     func near(_ s: Double) -> CGImage? { let b = bucket(s); return picture(b) ?? nearest(b, within: 6) }
     private func keep(_ b: Int, _ cg: CGImage) {
         hold(b, cg); onDisk.insert(b)
-        version &+= 1
+        bump()
         let url = dir.appendingPathComponent("\(b).jpg")
         Task.detached(priority: .utility) {
             guard let d = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else { return }
@@ -1418,9 +1473,13 @@ final class ThumbStore: ObservableObject {
         return .coming(nearest(b, within: 30))
     }
     func image(at seconds: Double) -> CGImage? { if case .picture(let i) = look(seconds) { return i }; return nil }
+    /// Memory only; the closest picture on disk is sent for, so it is there on the next look.
     private func nearest(_ b: Int, within: Int) -> CGImage? {
         for d in 1...within { if let i = images[b - d] ?? images[b + d] { return i } }
-        for d in 1...within { if let i = picture(b - d) ?? picture(b + d) { return i } }
+        for d in 1...within {
+            if onDisk.contains(b - d) { readDisk(b - d); break }
+            if onDisk.contains(b + d) { readDisk(b + d); break }
+        }
         return nil
     }
 
@@ -1461,7 +1520,9 @@ final class ThumbStore: ObservableObject {
         guard images[b] == nil, !onDisk.contains(b) else { return }
         if let f = failed[b], Date().timeIntervalSince(f) < 30 { return }
         if pending.contains(b) {
-            if u, let i = background.firstIndex(of: b) { background.remove(at: i); urgent.insert(b, at: 0) }
+            // promoted from the slow fill: the urgent reader has to be started for it, or it waits forever (the ring
+            // that never went away on Dune's chapters, 2026-12-14)
+            if u, let i = background.firstIndex(of: b) { background.remove(at: i); urgent.insert(b, at: 0); runUrgent() }
             else if u, let i = urgent.firstIndex(of: b), i > 0 { urgent.remove(at: i); urgent.insert(b, at: 0) }
             return
         }
@@ -1518,12 +1579,17 @@ final class ThumbStore: ObservableObject {
     /// same file, and Real-Debrid measured 21 to 189 Mb/s on one link, 2026-12-13).
     var hold = false
     var busy: () -> Bool = { false }
+    #if DEBUG
+    static let noFill = ProcessInfo.processInfo.arguments.contains("-noFill")
+    #else
+    static let noFill = false
+    #endif
     private func run() {
         guard worker == nil else { return }
         worker = Task { [weak self] in
             while let self, !Task.isCancelled {
                 guard !self.background.isEmpty else { break }
-                while self.hold || self.busy() { try? await Task.sleep(for: .milliseconds(500)); if Task.isCancelled { return } }
+                while self.hold || self.busy() || Self.noFill { try? await Task.sleep(for: .milliseconds(500)); if Task.isCancelled { return } }
                 let b = self.background.removeFirst()
                 guard self.images[b] == nil, !self.onDisk.contains(b) else { self.pending.remove(b); continue }
                 let at = Double(b) * 10 + 1
@@ -1561,8 +1627,8 @@ private struct ScrubThumb: View {
             case .near(let i): Color(white: 0.08); Image(decorative: i, scale: 1).resizable().scaledToFill().opacity(0.45)
             case .coming(let i):
                 Color(white: 0.08)
-                if let i { Image(decorative: i, scale: 1).resizable().scaledToFill().opacity(0.45) }
-                WaitRing().scaleEffect(0.45)
+                // a picture to show: no ring (Adam, 2026-12-14); the ring only while there is nothing at all
+                if let i { Image(decorative: i, scale: 1).resizable().scaledToFill().opacity(0.45) } else { WaitRing().scaleEffect(0.45) }
             // nothing to show for this moment: the time below says where you are going
             case .timeOnly: Color.clear
             }
@@ -1757,8 +1823,19 @@ private struct EpisodesPane: View {
 /// The player panel's surface: native Liquid Glass, darkened so the words read over any picture.
 /// The glass sits behind the panes as its own layer: wrapped round them, every frame of a slide redrew the glass.
 private struct PanelGlass: ViewModifier {
+    #if DEBUG
+    /// -sheetGlass glass|material|dark, to measure what the surface costs
+    static let mode: String = { let a = ProcessInfo.processInfo.arguments; return a.firstIndex(of: "-sheetGlass").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } ?? "material" }()
+    #else
+    /// Adam, 2026-12-14: the material run "was perfect"
+    static let mode = "material"
+    #endif
     func body(content: Content) -> some View {
-        if #available(tvOS 26.0, *) {
+        if Self.mode == "dark" {
+            content.background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 40, style: .continuous))
+        } else if Self.mode == "material" {
+            content.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 40, style: .continuous))
+        } else if #available(tvOS 26.0, *) {
             content.background { Color.clear.glassEffect(.regular.tint(.black.opacity(0.38)), in: .rect(cornerRadius: 40)) }
         } else {
             content.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 40, style: .continuous))
@@ -1773,3 +1850,31 @@ private enum PaneSlide {
                     removal: .offset(x: dir > 0 ? -260 : 260).combined(with: .opacity))
     }
 }
+
+
+#if DEBUG
+/// Dropped-frame meter for -sheetCycle: per label, the frames, the slow ones (over 20 ms) and the worst.
+@MainActor
+final class Hitch: NSObject {
+    static let shared = Hitch()
+    var label = "" { didSet { if oldValue != label { flush() } } }
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var frames = 0, slow = 0, worst = 0.0, sum = 0.0
+    func start() {
+        link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link?.add(to: .main, forMode: .common)
+    }
+    @objc private func tick(_ l: CADisplayLink) {
+        defer { last = l.timestamp }
+        guard last > 0 else { return }
+        let dt = (l.timestamp - last) * 1000
+        frames += 1; sum += dt; worst = max(worst, dt); if dt > 20 { slow += 1 }
+    }
+    func flush() {
+        guard frames > 0 else { return }
+        log("hitch: \(label) frames \(frames) fps \(Int(Double(frames) * 1000 / max(1, sum))) slow \(slow) worst \(Int(worst))ms")
+        frames = 0; slow = 0; worst = 0; sum = 0
+    }
+}
+#endif

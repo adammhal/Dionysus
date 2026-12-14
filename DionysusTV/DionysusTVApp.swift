@@ -32,6 +32,9 @@ struct SourcesRequest: Hashable {
 final class TVRouter: ObservableObject {
     /// Bumped to rebuild the player in place.
     @Published var playEpoch = 0
+    /// The player has landed and covers the screen: the page under it stops drawing (it cost a third of the
+    /// frame rate, 2026-12-14). Back brings it back before the dots fly home.
+    @Published var pageAway = false
     @Published var tab: TVTab = .home
     @Published var openDetail: MediaItem?
     @Published var openSources: SourcesRequest?
@@ -169,9 +172,12 @@ struct TVRootView: View {
         tabs
             // under the player the page stays on screen (its dots fly into the sphere and back), but out of reach
             .disabled(router.play != nil)
+            .opacity(router.pageAway ? 0 : 1)
+            .environment(\.fieldsPaused, router.pageAway)
         if let p = router.play {
             // a layer over the page, not a cover: the page is really there while the dots leave and come home
             PlayerHost(request: p, origin: router.playOrigin, close: {
+                router.pageAway = false
                 router.playStage?.handOff(false)
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { router.play = nil }
@@ -188,6 +194,7 @@ struct TVRootView: View {
         .onAppear {
             PiPKeeper.shared.reopen = { r in router.play = r }
             PiPKeeper.shared.closeScreen = {
+                router.pageAway = false
                 router.playStage?.handOff(false)
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { router.play = nil }
@@ -201,9 +208,10 @@ struct TVRootView: View {
             Tab("Home", systemImage: "house.fill", value: TVTab.home) { HomeView() }
             Tab("Movies", systemImage: "film.fill", value: TVTab.movies) { HomeView(filter: .movies) }
             Tab("Shows", systemImage: "tv.fill", value: TVTab.shows) { HomeView(filter: .shows) }
-            Tab("Settings", systemImage: "gearshape.fill", value: TVTab.settings) { SettingsView() }
             Tab("Library", systemImage: "square.stack.fill", value: TVTab.library) { LibraryView() }
-            Tab("Ask", systemImage: "mic.fill", value: TVTab.ask) { AskView() }
+            // Ask is now Argus (Adam, 2026-12-14); its own design comes in a later round
+            Tab("Argus", systemImage: "mic.fill", value: TVTab.ask) { AskView() }
+            Tab("Settings", systemImage: "gearshape.fill", value: TVTab.settings) { SettingsView() }
         }
         .tabViewStyle(.sidebarAdaptable)
         // play/pause on the Siri Remote, from anywhere: ask

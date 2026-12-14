@@ -211,7 +211,14 @@ final class FieldStage {
 }
 
 /// The field drawn behind a screen, reading the focused rect and the text rects (in the "stage" space) live.
+private struct FieldsPausedKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Every field stops while something covers the whole screen (the player).
+    var fieldsPaused: Bool { get { self[FieldsPausedKey.self] } set { self[FieldsPausedKey.self] = newValue } }
+}
+
 struct DotFieldView: View {
+    @Environment(\.fieldsPaused) private var paused
     let stage: FieldStage
     /// The art whose colours the dots take (v1.7 item 6); nil keeps them lamp gold.
     var art: String? = nil
@@ -222,7 +229,7 @@ struct DotFieldView: View {
     @State private var field = DotField()
 
     var body: some View {
-        TimelineView(.animation) { tl in
+        TimelineView(.animation(minimumInterval: nil, paused: paused)) { tl in
             Canvas(rendersAsynchronously: true) { ctx, _ in
                 if stage.field !== field { stage.field = field }
                 field.clear = Array(stage.text.values)
