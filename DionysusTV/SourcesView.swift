@@ -42,8 +42,11 @@ final class SourcesModel: ObservableObject {
         let imdb = await APIService.shared.fetchImdbId(for: request.item.underlyingMedia)
         do {
             let found = try await APIService.shared.searchTorrents(query: query, imdbId: imdb, tmdbId: request.item.isShow ? nil : request.item.id, forceRefresh: force)
-            let matched = ReleaseMatcher.filter(found.filter { $0.magnet != nil }, season: request.season, episode: request.episode)
-            rows = matched.sorted { key($0) > key($1) }
+            // matched and ranked off the main thread (on it, a big list stalled the page that asked)
+            let s = request.season, e = request.episode
+            rows = await Task.detached(priority: .userInitiated) {
+                ReleaseMatcher.filter(found.filter { $0.magnet != nil }, season: s, episode: e).sorted { Self.key($0) > Self.key($1) }
+            }.value
             loading = false
             if rows.isEmpty { problem = Problem(icon: "magnifyingglass", title: "No sources", detail: "Nothing found for \(query).") }
         } catch {
@@ -59,7 +62,7 @@ final class SourcesModel: ObservableObject {
         }
     }
 
-    private func key(_ t: Torrent) -> (Int, Int, Int) {
+    nonisolated private static func key(_ t: Torrent) -> (Int, Int, Int) {
         (t.rdCached == true ? 1 : 0, ["2160p": 4, "1080p": 3, "720p": 2, "480p": 1][t.quality ?? ""] ?? 0, Int(t.seeders ?? "") ?? 0)
     }
 

@@ -160,14 +160,23 @@ final class TVRouter: ObservableObject {
                 Task {
                     guard let item = await self.item(kind: p[0], id: id) else { return }
                     FormLogo.prefetch(item)
+                    if let u = tmdbURL(item.backdropPath ?? item.posterPath, "original") { ArtMemo.warm([u]) }
                     try? await Task.sleep(for: .seconds(6))
                     let r = CGRect(x: 120, y: 690, width: 248, height: 372)
                     FormState.shared.lastCard = ("demo", r); FormState.shared.lastCardRect = r
-                    log("form: open")
+                    Hitch.shared.start(); Hitch.shared.label = "home idle"
+                    try? await Task.sleep(for: .seconds(2))
+                    Hitch.shared.label = "form open"
                     FormState.shared.open(item)
-                    try? await Task.sleep(for: .seconds(5))
-                    log("form: back")
+                    try? await Task.sleep(for: .seconds(1.6))
+                    Hitch.shared.label = "page idle"
+                    try? await Task.sleep(for: .seconds(3))
+                    Hitch.shared.label = "form close"
                     FormState.shared.back()
+                    try? await Task.sleep(for: .seconds(2))
+                    Hitch.shared.label = "home after"
+                    try? await Task.sleep(for: .seconds(2))
+                    Hitch.shared.flush(); log("hitch: done")
                 }
             }
         }

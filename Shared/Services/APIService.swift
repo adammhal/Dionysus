@@ -159,7 +159,15 @@ class APIService {
         return (try? await fetch(from: url) as ExternalIds)?.imdbId
     }
 
+    /// One search for everyone who asks within a minute: the title page's release check and its Sources meter
+    /// asked the server the same thing at the same moment.
     func searchTorrents(query: String, imdbId: String? = nil, tmdbId: Int? = nil, forceRefresh: Bool = false) async throws -> [Torrent] {
+        let k = "\(query)|" + (imdbId ?? "tmdb\(tmdbId ?? 0)")
+        if forceRefresh { await TorrentSearches.shared.drop(k) }
+        return try await TorrentSearches.shared.run(k) { try await self.searchTorrentsOnce(query: query, imdbId: imdbId, tmdbId: tmdbId, forceRefresh: forceRefresh) }
+    }
+
+    private func searchTorrentsOnce(query: String, imdbId: String?, tmdbId: Int?, forceRefresh: Bool) async throws -> [Torrent] {
         let torrentApiUrl = "https://dionysus-server-py-production.up.railway.app"
         let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
 
@@ -598,4 +606,18 @@ extension APIService {
     func fetchShowAiring(id: Int) async throws -> TMDBShowAiring {
         try await fetch(from: tmdbRequestURL("/tv/\(id)"))
     }
+}
+
+
+/// Torrent searches in flight and from the last minute, shared by key.
+actor TorrentSearches {
+    static let shared = TorrentSearches()
+    private var tasks: [String: (Task<[Torrent], Error>, Date)] = [:]
+    func run(_ k: String, _ work: @escaping @Sendable () async throws -> [Torrent]) async throws -> [Torrent] {
+        if let (t, at) = tasks[k], Date().timeIntervalSince(at) < 60 { return try await t.value }
+        let t = Task { try await work() }
+        tasks[k] = (t, Date())
+        do { return try await t.value } catch { tasks[k] = nil; throw error }
+    }
+    func drop(_ k: String) { tasks[k] = nil }
 }

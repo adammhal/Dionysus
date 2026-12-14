@@ -1001,6 +1001,8 @@ final class HomeFocus: ObservableObject {
             self?.art = item
             // Form: the logo's dots made while focus rests here, so the title opens out of the card at once
             FormLogo.prefetch(item)
+            // and the page's backdrop, decoded before Enter so the page's first frame never waits on it
+            if let u = tmdbURL(item.backdropPath ?? item.posterPath, "original") { ArtMemo.warm([u]) }
         }
     }
     func hero(_ entries: [ContinueEntry]) -> ContinueEntry? { entries.first { $0.id == heroID } ?? entries.first }

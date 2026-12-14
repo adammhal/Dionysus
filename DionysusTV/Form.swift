@@ -131,7 +131,15 @@ final class FormState {
         switch phase {
         case .opening:
             p = min(1, max(0, p + dir * dt / 1.5))
-            if p >= 1 { phase = .open; stop() }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-formDemo") { Hitch.shared.label = "p\(Int(p * 10))" }
+            #endif
+            if p >= 1 {
+                phase = .open; stop()
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-formDemo") { Hitch.shared.label = "opened" }
+                #endif
+            }
             if p <= 0, dir < 0 { finishClose() }
         case .closing:
             if let c = cut {
@@ -444,8 +452,11 @@ extension View { func formPart(_ p: FormState.Part) -> some View { modifier(Form
 /// Home under the pages: dims, hides, and comes back with the close.
 struct FormDim: ViewModifier {
     @State private var form = FormState.shared
+    @Environment(\.fieldsPaused) private var paused
     func body(content: Content) -> some View {
         content
+            // Home's own field stops while a page covers it (it kept drawing 2419 dots under the page)
+            .environment(\.fieldsPaused, paused || form.phase == .open)
             .opacity(form.homeAlpha)
             .disabled(!form.homeLive)
             .onMoveCommand { _ in form.hurry() }

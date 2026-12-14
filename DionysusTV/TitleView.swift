@@ -99,10 +99,20 @@ struct TitleView: View {
     private var inSections: Bool { sfocus != nil || debugSection != nil }
     /// The focused section sits in the middle of the screen (Adam, 2026-12-14: whatever you are on is centred).
     @State private var debugSection: Int?
+    /// The page is built in steps, so opening it never costs one long frame (it was 145 ms in one, the stall at the
+    /// start of Form): the top at once, the field and the ratings next, the sections a moment later.
+    @State private var built = 0
     private var pageShift: CGFloat {
         var at: Int?
         if case .cell(let s, _)? = sfocus { at = s } else { at = debugSection }
-        guard let s = at, let r = tops[s] else { return 0 }
+        // where a section sits comes from the heights alone (760, then each section and a 46 gap): a measured
+        // position includes the slide on the TV, fed back into it, and the app froze chasing itself (2026-12-14)
+        guard let s = at, let h = tops[s]?.height else { return 0 }
+        let y = 760 + (0..<s).reduce(CGFloat(0)) { $0 + (tops[$1]?.height ?? 0) + 46 }
+        let r = CGRect(x: 0, y: y, width: 1, height: h)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-noShift") { return 0 }
+        #endif
         return min(0, 540 - r.midY)
     }
 
@@ -133,11 +143,13 @@ struct TitleView: View {
                     .animation(slide, value: inSeasons)
                     .opacity(inSections ? 0.2 : 1)
                     .animation(V1.fade, value: inSections)
+                if built >= 1 {
                 DotFieldView(stage: stage, art: model.item.backdropPath ?? model.item.posterPath)
                     // stopped, not only hidden, while the sections are up
                     .environment(\.fieldsPaused, fieldsPaused || inSections)
                     .opacity(inSections ? 0 : 1)
                     .animation(V1.fade, value: inSections)
+                }
                 if model.item.isShow {
                     VStack(alignment: .leading, spacing: 0) {
                         header.frame(height: g.size.height, alignment: .topLeading)
@@ -156,6 +168,7 @@ struct TitleView: View {
                 }
                 // v1.9 item 2: the chips leave with the title text (up 80, fade) for the wheel and the sections
                 let away = inSeasons || inSections
+                if built >= 1 {
                 RatingChips(ratings: ratings, mine: mine)
                     .formPart(.ratings)
                     .frame(width: g.size.width - 96, alignment: .trailing)
@@ -163,6 +176,7 @@ struct TitleView: View {
                     .opacity(away ? 0 : 1)
                     .animation(V1.spatial, value: away)
                     .allowsHitTesting(false)
+                }
                 if let l = lift, let m = liftSources {
                     EpisodePanel(show: model.item, episode: l.episode, from: l.from, lifted: lifted, shown: shown, closing: closing,
                                  tint: tint, extras: liftExtras, sources: m,
@@ -194,12 +208,25 @@ struct TitleView: View {
         }
         .animation(V1.fade, value: review?.id)
         .task {
+            try? await Task.sleep(for: .milliseconds(80))
+            built = 1
+            try? await Task.sleep(for: .milliseconds(280))
+            withAnimation(V1.fade) { built = 2 }
+        }
+        .task {
             // v1.7: the title's accent is its logo's colour, resolved before it is drawn (no colour change on screen)
             tint = await Accent.of(model.item)
             artTint = await Accent.ofArt(model.item)
         }
         .task {
             let i = await TitleInfoService.shared.info(for: model.item)
+            // the sections' pictures fetched and decoded before they are reached, so going down never waits on them
+            ArtMemo.warm(i.videos.compactMap { URL(string: "https://i.ytimg.com/vi/\($0.id)/hqdefault.jpg") }
+                         + i.people.prefix(12).compactMap { tmdbURL($0.profilePath, "w185") }
+                         + ((i.collection?.films ?? []) + i.more).prefix(16).compactMap { tmdbURL($0.posterPath, "w500") })
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-formDemo") { log("mark: info lands") }
+            #endif
             withAnimation(V1.fade) { info = i }
         }
         .task {
@@ -207,7 +234,13 @@ struct TitleView: View {
             favourite = await TraktDiscover.shared.isFavourite(model.item)
             mine = await TraktDiscover.shared.myRating(model.item)
         }
-        .task { ratings = await RatingsService.shared.ratings(for: model.item) }
+        .task {
+            let r = await RatingsService.shared.ratings(for: model.item)
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-formDemo") { log("mark: ratings land") }
+            #endif
+            ratings = r
+        }
         .task {
             await model.load()
             await checkRelease()
@@ -244,6 +277,40 @@ struct TitleView: View {
             }
             #endif
         }
+        #if DEBUG
+        .onChange(of: sfocus) { _, f in log("sfocus: \(String(describing: f)) shift \(pageShift)") }
+        // -detailCycle: on the TV, step focus through the page and log dropped frames per stage
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-detailCycle") else { return }
+            for _ in 0..<40 where info == nil { try? await Task.sleep(for: .milliseconds(250)) }
+            try? await Task.sleep(for: .seconds(3))
+            let n = TitleSectionsCount.of(info)
+            log("cycle: \(n) sections")
+            Task { @MainActor in for i in 0..<120 { try? await Task.sleep(for: .seconds(1)); log("beat \(i)") } }
+            defer { log("cycle: task ended, cancelled \(Task.isCancelled)") }
+            Hitch.shared.start(); Hitch.shared.label = "top idle"
+            try? await Task.sleep(for: .seconds(3))
+            Hitch.shared.label = "keys"
+            for k in [TitleView.Spot.sources, .icon(0), .icon(1), .sources, .resume] { focus = k; try? await Task.sleep(for: .milliseconds(700)) }
+            Hitch.shared.label = "down into sections"
+            sfocus = .cell(section: 0, column: 0)
+            try? await Task.sleep(for: .milliseconds(400))
+            log("cycle: after set, sfocus \(String(describing: sfocus))")
+            for s in Array(0..<n) + Array((0..<n).reversed()) {
+                Hitch.shared.label = "section \(s)"
+                sfocus = .cell(section: s, column: 0)
+                try? await Task.sleep(for: .milliseconds(1300))
+            }
+            Hitch.shared.label = "across row 0"
+            for c in [1, 2, 3, 2, 1, 0] { sfocus = .cell(section: 0, column: c); try? await Task.sleep(for: .milliseconds(600)) }
+            Hitch.shared.label = "back to keys"
+            focus = .resume
+            try? await Task.sleep(for: .seconds(2))
+            Hitch.shared.label = "top idle 2"
+            try? await Task.sleep(for: .seconds(3))
+            Hitch.shared.flush(); log("hitch: done")
+        }
+        #endif
         .onChange(of: focus) { _, f in
             // while the panel is up the field rests; while it closes the wheel is live and every move counts
             if lift != nil, !closing { stage.focused = nil; return }
@@ -326,9 +393,11 @@ struct TitleView: View {
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 0) {
                 header.frame(width: size.width, height: 760, alignment: .topLeading)
-                TitleSections(item: model.item, info: info, tint: tint, focus: $sfocus, stage: stage,
+                TitleSections(item: model.item, info: built >= 2 ? info : nil, tint: tint, focus: $sfocus, stage: stage,
                               openTitle: { router.openDetail = $0 }, playVideo: { video = $0 }, openReview: { review = $0 },
-                              onTop: { n, y in if tops[n] != y { tops[n] = y } })
+                              onTop: { n, r in
+                                  // heights only: they do not move with the page
+                                  if tops[n]?.height != r.height { tops[n] = CGRect(x: 0, y: 0, width: 1, height: r.height) } })
                     .formPart(.sections)
             }
             .coordinateSpace(name: "titlepage")
@@ -336,14 +405,7 @@ struct TitleView: View {
             // critically damped: the page settles without bouncing past and back
             .animation(.smooth(duration: 0.5), value: pageShift)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
-            // the sticky logo's band: the rows go under the page colour, solid to 205, clear by 272. Painted over the
-            // page, not a mask: a mask drew the whole page off screen every frame
-            LinearGradient(stops: [.init(color: V1.page, location: 0), .init(color: V1.page, location: 205 / 272), .init(color: V1.page.opacity(0), location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(width: size.width, height: 272)
-                .opacity(inSections ? 1 : 0)
-                .animation(V1.fade, value: inSections)
-                .allowsHitTesting(false)
+            // just the small logo at the top, no band under it (Adam, 2026-12-14)
             TitleMark(item: model.item, maxWidth: 320, maxHeight: 64)
                 .frame(width: 320, height: 64, alignment: .leading)
                 .offset(x: 120, y: 58)
@@ -405,6 +467,9 @@ struct TitleView: View {
         let r = sourcesFor(season: resumeSeason, index: spot[resumeSeason] ?? 0)
         let m = SourcesModel(request: r)
         await m.load()
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-formDemo") { log("mark: sources land") }
+        #endif
         guard !Task.isCancelled else { return }
         panelSources = m
         withAnimation(V1.fade) { planned = m.rows.first { $0.id == m.recommendedID } ?? m.rows.first }

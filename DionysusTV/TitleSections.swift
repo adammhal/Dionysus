@@ -173,9 +173,12 @@ struct TitleSections: View {
         return s
     }
 
+    /// Sections are added one at a time, a frame or so apart, so building them never costs one long frame.
+    @State private var shown = 0
+
     var body: some View {
         VStack(alignment: .leading, spacing: 46) {
-            ForEach(Array(sections.enumerated()), id: \.element.id) { n, s in
+            ForEach(Array(sections.prefix(shown).enumerated()), id: \.element.id) { n, s in
                 VStack(alignment: .leading, spacing: 18) {
                     Text(s.title).font(.system(size: 28, weight: .bold))
                         .foregroundStyle(current == n ? V1.ink : V1.ink2)
@@ -184,10 +187,19 @@ struct TitleSections: View {
                     row(s.id, n)
                 }
                 .id(s.id)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("titlepage")) } action: { onTop(n, $0) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("sections")) } action: { onTop(n, $0) }
             }
         }
         .padding(.bottom, 160)
+        .task(id: sections.count) {
+            while shown < sections.count {
+                withAnimation(V1.fade) { shown += 1 }
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+        }
+        // measured against the sections' own stack, which moves with them: measured against the page, the page's
+        // slide fed back into the measure and the two chased each other forever (the app froze, 2026-12-14)
+        .coordinateSpace(name: "sections")
     }
 
     private var current: Int? { if case .cell(let s, _)? = focus.wrappedValue { return s }; return nil }
@@ -419,5 +431,12 @@ struct VideoPlayerView: View {
             let p = AVPlayer(playerItem: it); player = p; p.play()
         }
         .onDisappear { player?.pause() }
+    }
+}
+
+enum TitleSectionsCount {
+    static func of(_ i: TitleInfo?) -> Int {
+        guard let i else { return 0 }
+        return [!i.videos.isEmpty, !i.people.isEmpty, !i.reviews.isEmpty, i.collection != nil, !i.more.isEmpty, !i.facts.isEmpty].filter { $0 }.count
     }
 }

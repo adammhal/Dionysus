@@ -136,31 +136,28 @@ struct TitleMark: View {
     let item: MediaItem
     var maxWidth: CGFloat = 760
     var maxHeight: CGFloat = 220
-    @State private var logo: URL?
+    /// The logo, decoded off the main thread (ArtMemo). AsyncImage decoded the full PNG on the main thread the
+    /// first time it drew, a 140 ms stall in the middle of Form's opening (2026-12-14).
+    @State private var logo: UIImage?
     @State private var looked = false
 
     var body: some View {
         Group {
             if let logo {
-                AsyncImage(url: logo) { phase in
-                    if case .success(let image) = phase {
-                        image.resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
-                            .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
-                    } else if case .failure = phase {
-                        // v1.7 item 8: a logo that fails to load leaves the title in words, never an empty slot
-                        name
-                    } else { name.opacity(0) }
-                }
+                Image(uiImage: logo).resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
+                    .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
             } else {
+                // v1.7 item 8: no logo (or one that fails) leaves the title in words, never an empty slot
                 name.opacity(looked ? 1 : 0)
             }
         }
         .frame(maxWidth: maxWidth, minHeight: 120, alignment: .bottomLeading)
         .task(id: item.key) {
-            logo = nil; looked = false
             let extras = await MediaDetailsService.shared.extras(for: item)
-            logo = extras.logoPath.flatMap { tmdbURL($0, "w780") }
-            withAnimation(.easeOut(duration: 0.3)) { looked = true }
+            let url = extras.logoPath.flatMap { tmdbURL($0, "w780") }
+            let img: UIImage? = if let url { await ArtMemo.load(url) } else { nil }
+            var t = Transaction(); t.disablesAnimations = logo != nil
+            withTransaction(t) { logo = img; looked = true }
         }
     }
 
