@@ -54,7 +54,12 @@ final class PlaySession: ObservableObject {
     @Published var pipPossible = false
     /// Play/Pause pressed while it was still loading or seeking: applied once it plays.
     var wantsPause = false
+    /// A seek the engine has not answered yet: the wait ring shows at once, not when the engine says it buffers.
+    @Published var seekingTo: Double?
     private var primed = false
+    /// Lengths seen this run, by title, for a rebuilt player.
+    static var lengths: [String: Double] = [:]
+    private var engineLength: Double { Self.lengths[request.id] ?? 0 }
     /// Loaded and filling, before the dots land: nothing plays yet.
     private var gating = false
     /// When the dots landed: a short hiccup right after is not shown as a second loading ring.
@@ -72,6 +77,7 @@ final class PlaySession: ObservableObject {
     init(_ r: PlayRequest, origin: [CGPoint]) {
         request = r; sync = PlaySync(req: r); dots = PlayDots(origin: origin)
         thumbs = ThumbStore(engine: engine, key: r.item.key + "-" + String(r.season ?? 0) + "-" + String(r.episode ?? 0))
+        thumbs.busy = { [weak self] in guard let self else { return false }; return self.waiting || self.engine.state == .seeking || self.engine.state == .loading || self.seekingTo != nil }
         engine.retainsVideoPipelineWhenBackgrounded = true
         // the screen mounts the bare layer itself (AE#1110: activate audio on the native path too)
         engine.nativeAudioSessionActivationEnabled = true
@@ -96,6 +102,8 @@ final class PlaySession: ObservableObject {
             let saved = await resume
             let at = request.startAt ?? saved
             if let at, at > 0 { dots.engineTime = at; dots.playhead = at }
+            // the length is known from the last time: the bar is drawn filled to the spot from the start
+            if dots.duration == 0, let len = sync.savedLength ?? (request.startAt != nil && engineLength > 0 ? engineLength : nil) { dots.duration = len }
             gating = true
             try await engine.load(url: url, startPosition: at)
             // in only when it really plays: behind the ring it runs muted and unseen until it has played smoothly for
@@ -107,7 +115,9 @@ final class PlaySession: ObservableObject {
             dots.progress = 0.88
             let t0 = Date(), from = dots.engineTime
             var smooth: Date?
-            while Date().timeIntervalSince(t0) < 12 {
+            thumbs.hold = true
+            defer { thumbs.hold = false }
+            while Date().timeIntervalSince(t0) < 25 {
                 let ran = dots.engineTime - from
                 dots.progress = 0.88 + 0.12 * min(1, max(0, ran) / 1.5)
                 if engine.state == .playing, !engine.isBuffering, ran > 0.3 { smooth = smooth ?? Date() } else { smooth = nil }
@@ -138,8 +148,7 @@ final class PlaySession: ObservableObject {
                 thumbs.prime(duration: engine.duration, chapters: chapters.map(\.startSeconds), around: dots.engineTime)
                 PiPKeeper.shared.prepare(self)
                 Task { await loadSubOffers() }
-                thumbs.selfTest()
-        log("playing: native layer \(engine.nativePlayerLayer != nil), audio \(audio.count), subs \(subs.count)")
+                log("playing: native layer \(engine.nativePlayerLayer != nil), audio \(audio.count), subs \(subs.count)")
     }
 
     private func observe() {
@@ -154,6 +163,7 @@ final class PlaySession: ObservableObject {
         engine.$duration.sink { [weak self] d in
             guard let self, d > 0 else { return }
             let first = self.dots.duration == 0
+            Self.lengths[self.request.id] = d
             self.dots.duration = d
             if first, self.dots.playhead > 1 { self.dots.fillIn() }
             // the length arrives after "playing": only now can the background fill be laid out (it never was before)
@@ -626,7 +636,7 @@ struct PlayerHost: View {
                 },
                 onArrow: { d in
                     if paused { dots.click(d, step: 10) }
-                    else if session.engine.state == .playing { let to = max(0, dots.engineTime + Double(d) * 10); dots.skip(to: to); Task { await session.engine.seek(to: to) } }
+                    else if session.engine.state == .playing { let to = max(0, dots.engineTime + Double(d) * 10); dots.skip(to: to); Task { session.seekingTo = to; await session.engine.seek(to: to); session.seekingTo = nil } }
                     poke()
                 },
                 onHold: { d in if paused { dots.hold(d) }; poke() },
@@ -662,7 +672,7 @@ struct PlayerHost: View {
                 if f == nil, old != nil { menuFrom = old; menuAt = Date() }
                 if f != nil { menuFrom = nil }
             }
-            if session.waiting && session.phase == .playing && Date().timeIntervalSince(session.landedAt) > 3 { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
+            if (session.waiting && Date().timeIntervalSince(session.landedAt) > 3 || session.seekingTo != nil) && session.phase == .playing { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
             if case .failed = session.phase { failed }
         }
         .frame(width: PW, height: PH, alignment: .topLeading)
@@ -1193,7 +1203,11 @@ struct PlayerHost: View {
             try? await Task.sleep(for: .milliseconds(50))
             if let p = dots.pendingSeek {
                 dots.pendingSeek = nil
+                session.seekingTo = p
+                let t0 = Date()
                 await session.engine.seek(to: p)
+                log("seek to \(Int(p)) s took \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
+                session.seekingTo = nil
                 if dots.playAfterSeek { dots.playAfterSeek = false; session.engine.play() }
             }
         }
@@ -1353,7 +1367,7 @@ final class ThumbStore: ObservableObject {
 
     private func want(_ b: Int, urgent u: Bool) {
         guard images[b] == nil, !onDisk.contains(b) else { return }
-        if let f = failed[b], Date().timeIntervalSince(f) < 8 { return }
+        if let f = failed[b], Date().timeIntervalSince(f) < 30 { return }
         if pending.contains(b) {
             if u, let i = background.firstIndex(of: b) { background.remove(at: i); urgent.insert(b, at: 0) }
             else if u, let i = urgent.firstIndex(of: b), i > 0 { urgent.remove(at: i); urgent.insert(b, at: 0) }
@@ -1408,11 +1422,16 @@ final class ThumbStore: ObservableObject {
         }
     }
 
+    /// Playback first: while it starts, seeks or buffers, the fill waits (each picture is another connection to the
+    /// same file, and Real-Debrid measured 21 to 189 Mb/s on one link, 2026-12-13).
+    var hold = false
+    var busy: () -> Bool = { false }
     private func run() {
         guard worker == nil else { return }
         worker = Task { [weak self] in
             while let self, !Task.isCancelled {
                 guard !self.background.isEmpty else { break }
+                while self.hold || self.busy() { try? await Task.sleep(for: .milliseconds(500)); if Task.isCancelled { return } }
                 let b = self.background.removeFirst()
                 guard self.images[b] == nil, !self.onDisk.contains(b) else { self.pending.remove(b); continue }
                 let at = Double(b) * 10 + 1

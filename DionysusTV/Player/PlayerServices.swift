@@ -313,6 +313,8 @@ final class PlaySync {
     }
 
     /// Where this item was left, from the server.
+    /// The saved spot and the film's length, so the bar can be drawn filled before the engine knows the length.
+    private(set) var savedLength: Double?
     func resumePosition() async -> Double? {
         guard let url = URL(string: base + "/progress?since=0") else { return nil }
         var r = URLRequest(url: url); r.setValue("Bearer \(Secrets.syncToken)", forHTTPHeaderField: "Authorization")
@@ -321,6 +323,7 @@ final class PlaySync {
               let items = j["items"] as? [[String: Any]],
               let row = items.first(where: { $0["item_key"] as? String == itemKey }),
               let p = row["position_s"] as? Double, let dur = row["duration_s"] as? Double, dur > 0 else { return nil }
+        savedLength = dur
         // nearly finished counts as finished: start over
         return p / dur > 0.92 ? nil : max(0, p - 3)
     }
