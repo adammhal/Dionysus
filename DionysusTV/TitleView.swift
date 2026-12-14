@@ -598,7 +598,7 @@ struct V1ActionRow: View {
     @Namespace private var ns
 
     /// Sleek pills (Adam, 2026-12-13: softer, not huge).
-    private let h: CGFloat = 60, r: CGFloat = 30
+    private let h: CGFloat = 60, r: CGFloat = 17
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -717,10 +717,9 @@ extension View {
     @ViewBuilder
     func v1Key(primary: Bool, tint: Color, corner: CGFloat, id: String? = nil, in ns: Namespace.ID? = nil) -> some View {
         if #available(tvOS 26.0, *) {
-            let shaped = self.buttonBorderShape(.roundedRectangle(radius: corner))
-            let styled = Group {
-                if primary { shaped.buttonStyle(.glassProminent).tint(Accent.key(for: tint)) } else { shaped.buttonStyle(.glass).tint(.white) }
-            }
+            // spec v1.3 / v1.7 item 13 (Adam, 2026-12-13: "more glassy"): clear Liquid Glass on the black floor, the
+            // primary tinted with the logo's deep colour at full strength, 17 pt corners (14 on the phone)
+            let styled = self.buttonStyle(ClearGlassKey(fill: primary ? Accent.key(for: tint) : nil))
             if let id, let ns { styled.glassEffectID(id, in: ns) } else { styled }
         } else {
             self.buttonStyle(V1KeyPress(solid: primary ? Accent.key(for: tint) : V1.ink))
@@ -729,11 +728,37 @@ extension View {
     }
 }
 
+/// The key itself: clear glass, the label always white. Focus is the focus engine's lift (1.06) and the glass
+/// brightening a little (the fill lifted 7% toward white, v1.7 item 13), never a solid platter, ring or glow.
+@available(tvOS 26.0, *)
+struct ClearGlassKey: ButtonStyle {
+    var fill: Color?
+    var corner: CGFloat = 17
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, fill: fill, corner: corner) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let fill: Color?, corner: CGFloat
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            let tint: Color = fill.map { focused ? $0.mix(with: .white, by: 0.07) : $0 } ?? Color.white.opacity(focused ? 0.16 : 0)
+            configuration.label
+                .foregroundStyle(.white)
+                .glassEffect(.clear.tint(tint).interactive(), in: .rect(cornerRadius: corner))
+                .scaleEffect(configuration.isPressed ? 0.97 : focused ? 1.06 : 1)
+                .animation(.spring(response: 0.3, dampingFraction: 0.75), value: focused)
+                .animation(.spring(response: 0.2, dampingFraction: 0.8), value: configuration.isPressed)
+        }
+    }
+}
+
 /// A key's label colour, following focus: white on the glass, dark on the lit focused key. tvOS glass buttons
 /// would otherwise paint the label in the tint.
 private struct KeyInk: ViewModifier {
     @Environment(\.isFocused) private var focused
-    func body(content: Content) -> some View { content.foregroundStyle(focused ? Color.black : Color.white) }
+    func body(content: Content) -> some View {
+        // on clear glass (tvOS 26) the words stay white in focus too; the old solid key needed a dark label
+        if #available(tvOS 26.0, *) { content.foregroundStyle(Color.white) } else { content.foregroundStyle(focused ? Color.black : Color.white) }
+    }
 }
 extension View { func keyInk() -> some View { modifier(KeyInk()) } }
 

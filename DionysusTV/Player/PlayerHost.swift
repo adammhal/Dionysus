@@ -56,6 +56,8 @@ final class PlaySession: ObservableObject {
     var wantsPause = false
     /// A seek the engine has not answered yet: the wait ring shows at once, not when the engine says it buffers.
     @Published var seekingTo: Double?
+    /// Reopening the stream in place after a trip away.
+    @Published var reloading = false
     private var primed = false
     /// Lengths seen this run, by title, for a rebuilt player.
     static var lengths: [String: Double] = [:]
@@ -142,6 +144,7 @@ final class PlaySession: ObservableObject {
         guard phase == .resolving else { return }
         phase = .playing
         landedAt = Date()
+        log("landed: playhead \(Int(dots.playhead)) s, engine \(Int(dots.engineTime)) s, length \(Int(dots.duration)) s (saved \(Int(sync.savedLength ?? 0)) s)")
         dots.ready()
                 Task { await applyLanguageRule() }
                 startAmbient()
@@ -360,20 +363,15 @@ final class PlaySession: ObservableObject {
         away = nil
         let gone = Date().timeIntervalSince(a.since)
         log("back after \(Int(gone)) s, state \(engine.state), error \(String(describing: engine.errorInfo))")
-        if !PiPKeeper.shared.holds(self) {
-            var q = request; q.startAt = a.at; q.source = r.chosen.magnet; q.startPaused = !a.playing || gone > 45
-            log("rebuilding the player at \(Int(a.at)) s")
-            return .rebuild(q)
-        }
-        // a short trip with the pipeline intact: just carry on as it was
-        // the pipeline is still there and where it was: carry on as it was
-        if engine.state == .playing || engine.state == .paused, engine.errorInfo == nil, abs(dots.engineTime - a.at) < 5 {
-            if a.playing { engine.play() }
-            return .fine
-        }
+        // the window kept it alive: nothing to do
+        if PiPKeeper.shared.holds(self) { return .fine }
+        // Stay in the player (Adam, 2026-12-13: no trip back through the loading screen): the picture, the bar and
+        // the keys stay; only the wait ring shows while the stream is opened again at the same spot. The engine
+        // still says "paused" after a trip away even when its pipeline is gone, so it is always reloaded.
         let at = a.at
-        waiting = true
-        defer { waiting = false }
+        reloading = true
+        defer { reloading = false }
+        let t0 = Date()
         var url = URL(string: r.stream.download)
         // the link may have lapsed: ask Real-Debrid again
         if (try? await engine.load(url: url!, startPosition: at)) == nil,
@@ -383,7 +381,8 @@ final class PlaySession: ObservableObject {
             try? await engine.load(url: url!, startPosition: at)
         }
         if a.playing { engine.play() } else { engine.pause() }
-        log("reloaded at \(Int(at)) s, state \(engine.state)")
+        dots.engineTime = at; dots.playhead = at
+        log("reloaded in place at \(Int(at)) s in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, state \(engine.state)")
         return .fine
     }
 
@@ -675,7 +674,7 @@ struct PlayerHost: View {
                 if f == nil, old != nil { menuFrom = old; menuAt = Date() }
                 if f != nil { menuFrom = nil }
             }
-            if (session.waiting && Date().timeIntervalSince(session.landedAt) > 3 || session.seekingTo != nil) && session.phase == .playing { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
+            if (session.waiting && Date().timeIntervalSince(session.landedAt) > 3 || session.seekingTo != nil || session.reloading) && session.phase == .playing { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
             if case .failed = session.phase { failed }
         }
         .frame(width: PW, height: PH, alignment: .topLeading)

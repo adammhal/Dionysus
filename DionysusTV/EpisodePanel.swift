@@ -252,7 +252,7 @@ struct EpisodePanel: View {
                 Label("Play", systemImage: "play.fill").font(.system(size: 24, weight: .semibold)).keyInk()
                     .padding(.horizontal, 30).frame(height: 60)
             }
-            .v1Key(primary: true, tint: tint, corner: 30)
+            .v1Key(primary: true, tint: tint, corner: 17)
             .focused(focus, equals: .dPlay)
             // not aired yet: grey, and focus skips it (v1.6 item 1)
             .disabled(!aired).opacity(aired ? 1 : 0.38)
@@ -260,7 +260,7 @@ struct EpisodePanel: View {
                 Label("Sources", systemImage: "list.bullet").font(.system(size: 24, weight: .semibold)).keyInk()
                     .padding(.horizontal, 28).frame(height: 60)
             }
-            .v1Key(primary: false, tint: tint, corner: 30)
+            .v1Key(primary: false, tint: tint, corner: 17)
             .focused(focus, equals: .dSources)
         }
         // the system picks the label colour, dark on a focused key
