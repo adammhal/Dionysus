@@ -84,8 +84,10 @@ struct TitleView: View {
     @State private var pageTask: Task<Void, Never>?
     /// v1.9: the sections below the keys, the source Play will use, and the icon keys' state.
     @State private var info: TitleInfo?
-    @FocusState private var sfocus: SectionSpot?
-    @State private var tops: [Int: CGRect] = [:]
+    /// In the sections or not. Kept to this one Bool: the focus inside them lives in FilmPage, so moving between
+    /// sections redraws the sections only, not the whole page with its glass keys (one slow frame per move).
+    @State private var inSections = false
+    @State private var cycleSections = false
     @Environment(\.fieldsPaused) private var fieldsPaused
     @State private var planned: Torrent?
     @State private var watched = false
@@ -96,28 +98,11 @@ struct TitleView: View {
     @Environment(\.formBack) private var formBack
     @State private var ratings = Ratings()
     @State private var mine: Int?
-    private var inSections: Bool { sfocus != nil || debugSection != nil }
     /// The focused section sits in the middle of the screen (Adam, 2026-12-14: whatever you are on is centred).
     @State private var debugSection: Int?
     /// The page is built in steps, so opening it never costs one long frame (it was 145 ms in one, the stall at the
     /// start of Form): the top at once, the field and the ratings next, the sections a moment later.
     @State private var built = 0
-    private var pageShift: CGFloat {
-        var at: Int?
-        if case .cell(let s, _)? = sfocus { at = s } else { at = debugSection }
-        // where a section sits comes from the heights alone (760, then each section and a 46 gap): a measured
-        // position includes the slide on the TV, fed back into it, and the app froze chasing itself (2026-12-14)
-        guard let s = at, tops[s] != nil else { return 0 }
-        let y = 760 + (0..<s).reduce(CGFloat(0)) { $0 + (tops[$1]?.height ?? 0) + 46 }
-        // every section's title lands on the same line (330), its row near the middle: centring rows of different
-        // heights put each title somewhere else, so they seemed to jump (Adam, 2026-12-14)
-        let r = CGRect(x: 0, y: y, width: 1, height: 420)
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-noShift") { return 0 }
-        #endif
-        return min(0, 330 - r.minY)
-    }
-
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
 
     /// The seasons are on screen before focus moves to a card, so the focus can reach it.
@@ -267,7 +252,6 @@ struct TitleView: View {
                     for _ in 0..<20 where info == nil { try? await Task.sleep(for: .milliseconds(500)) }
                     try? await Task.sleep(for: .seconds(1))
                     debugSection = n
-                    log("focus: section \(n) -> \(String(describing: sfocus)), shift \(pageShift)")
                 }
                 else { focus = ["sources": .sources, "trailer": .trailer][w] ?? .resume; try? await Task.sleep(for: .milliseconds(300)); log("focus: \(w) -> \(String(describing: focus))") }
             }
@@ -290,7 +274,6 @@ struct TitleView: View {
             #endif
         }
         #if DEBUG
-        .onChange(of: sfocus) { _, f in log("sfocus: \(String(describing: f)) shift \(pageShift)") }
         // -detailCycle: on the TV, step focus through the page and log dropped frames per stage
         .task {
             guard ProcessInfo.processInfo.arguments.contains("-detailCycle") else { return }
@@ -304,17 +287,9 @@ struct TitleView: View {
             try? await Task.sleep(for: .seconds(3))
             Hitch.shared.label = "keys"
             for k in [TitleView.Spot.sources, .icon(0), .icon(1), .sources, .resume] { focus = k; try? await Task.sleep(for: .milliseconds(700)) }
-            Hitch.shared.label = "down into sections"
-            sfocus = .cell(section: 0, column: 0)
-            try? await Task.sleep(for: .milliseconds(400))
-            log("cycle: after set, sfocus \(String(describing: sfocus))")
-            for s in Array(0..<n) + Array((0..<n).reversed()) {
-                Hitch.shared.label = "section \(s)"
-                sfocus = .cell(section: s, column: 0)
-                try? await Task.sleep(for: .milliseconds(1300))
-            }
-            Hitch.shared.label = "across row 0"
-            for c in [1, 2, 3, 2, 1, 0] { sfocus = .cell(section: 0, column: c); try? await Task.sleep(for: .milliseconds(600)) }
+            // the sections' part runs in FilmPage, which owns their focus
+            cycleSections = true
+            while cycleSections { try? await Task.sleep(for: .milliseconds(200)) }
             Hitch.shared.label = "back to keys"
             focus = .resume
             try? await Task.sleep(for: .seconds(2))
@@ -401,29 +376,12 @@ struct TitleView: View {
         .onMoveCommand { if $0 == .down, !panel, model.item.isShow { enterSeasons() } }
     }
 
-    /// A film's page: the top, then the sections from 760 down. Focus in a section slides the page so that section's
-    /// title sits at 290; a small logo then holds the top left and the rows fade out under it.
+    /// A film's page: the top, then the sections from 760 down (FilmPage, which owns the focus in the sections).
     private func filmPage(_ size: CGSize) -> some View {
-        ZStack(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 0) {
-                header.frame(width: size.width, height: 760, alignment: .topLeading)
-                TitleSections(item: model.item, info: built >= 3 ? info : nil, tint: tint, focus: $sfocus, stage: stage,
-                              openTitle: { router.openDetail = $0 }, playVideo: { video = $0 }, openReview: { review = $0 },
-                              onTop: { n, r in
-                                  // heights only: they do not move with the page
-                                  if tops[n]?.height != r.height { tops[n] = CGRect(x: 0, y: 0, width: 1, height: r.height) } })
-                    .formPart(.sections)
-            }
-            .coordinateSpace(name: "titlepage")
-            .offset(y: pageShift)
-            // critically damped: the page settles without bouncing past and back
-            .animation(.smooth(duration: 0.5), value: pageShift)
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
-            // just the small logo at the top, no band under it (Adam, 2026-12-14)
-            // no sticky logo over the sections (Adam, 2026-12-14: we know what we are on)
-        }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .clipped()
+        FilmPage(header: header.frame(width: size.width, height: 760, alignment: .topLeading), size: size,
+                 item: model.item, info: built >= 3 ? info : nil, tint: tint, stage: stage,
+                 openTitle: { router.openDetail = $0 }, playVideo: { video = $0 }, openReview: { review = $0 },
+                 inSections: $inSections, debugSection: debugSection, cycle: $cycleSections)
     }
 
     private func pickKey(_ s: Int?, _ e: Int?) -> String { model.item.isShow ? "\(s ?? 0)-\(e ?? 0)" : "film" }

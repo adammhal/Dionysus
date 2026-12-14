@@ -148,7 +148,12 @@ actor TitleInfoService {
 /// Where focus is below the keys: a section and a column in it.
 enum SectionSpot: Hashable { case cell(section: Int, column: Int) }
 
-struct TitleSections: View {
+struct TitleSections: View, Equatable {
+    /// Redrawn only when what it shows changes: never because focus moved (each move rebuilt all six rows, one slow
+    /// frame per press, 2026-12-14).
+    static func == (a: TitleSections, b: TitleSections) -> Bool {
+        a.item.key == b.item.key && (a.info == nil) == (b.info == nil) && a.tint == b.tint
+    }
     let item: MediaItem
     let info: TitleInfo?
     let tint: Color
@@ -181,13 +186,13 @@ struct TitleSections: View {
             ForEach(Array(sections.prefix(shown).enumerated()), id: \.element.id) { n, s in
                 VStack(alignment: .leading, spacing: 18) {
                     Text(s.title).font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(current == n ? V1.ink : V1.ink2)
+                        .foregroundStyle(V1.ink)
                         .padding(.leading, 120)
-                        .animation(.easeOut(duration: 0.25), value: current == n)
                     row(s.id, n)
                 }
                 .id(s.id)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("sections")) } action: { onTop(n, $0) }
+                // the height only: it never changes as the page slides, so this does not fire on every frame of a slide
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onTop(n, CGRect(x: 0, y: 0, width: 1, height: $0)) }
             }
         }
         .padding(.bottom, 160)
@@ -202,7 +207,6 @@ struct TitleSections: View {
         .coordinateSpace(name: "sections")
     }
 
-    private var current: Int? { if case .cell(let s, _)? = focus.wrappedValue { return s }; return nil }
 
     private func row(_ id: String, _ n: Int) -> some View {
         ScrollView(.horizontal) {
@@ -255,7 +259,7 @@ private struct SectionCard: ButtonStyle {
             configuration.label
                 .environment(\.sectionFocused, focused)
                 .scaleEffect(focused ? scale : 1)
-                .shadow(color: .black.opacity(focused && scale > 1 ? 0.6 : 0), radius: 26, y: 20)
+                .shadow(color: .black.opacity(focused && scale > 1 && !SectionFX.flat ? 0.6 : 0), radius: SectionFX.flat ? 0 : 26, y: 20)
                 .animation(.spring(response: 0.4, dampingFraction: 0.7), value: focused)
         }
     }
@@ -295,7 +299,7 @@ private struct PersonFace: View {
             }
             .frame(width: 150, height: 150)
             .scaleEffect(focused ? 1.1 : 1)
-            .shadow(color: .black.opacity(focused ? 0.6 : 0), radius: 24, y: 18)
+            .shadow(color: .black.opacity(focused && !SectionFX.flat ? 0.6 : 0), radius: SectionFX.flat ? 0 : 24, y: 18)
             .animation(.spring(response: 0.4, dampingFraction: 0.7), value: focused)
             VStack(spacing: 3) {
                 Text(person.name).font(.system(size: 19, weight: .semibold)).foregroundStyle(focused ? tint : V1.ink2).lineLimit(1)
@@ -345,7 +349,7 @@ private struct SectionPoster: View {
             PosterCard(item: item, width: 220)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .scaleEffect(focused ? 1.09 : 1)
-                .shadow(color: .black.opacity(focused ? 0.65 : 0), radius: 30, y: 28)
+                .shadow(color: .black.opacity(focused && !SectionFX.flat ? 0.65 : 0), radius: SectionFX.flat ? 0 : 30, y: 28)
                 .animation(.spring(response: 0.4, dampingFraction: 0.68), value: focused)
             Text(item.title).font(.system(size: 19, weight: .semibold)).foregroundStyle(V1.ink).lineLimit(1)
                 .frame(width: 230, alignment: .leading).opacity(focused ? 1 : 0).offset(y: focused ? 8 : 0)
@@ -438,5 +442,82 @@ enum TitleSectionsCount {
     static func of(_ i: TitleInfo?) -> Int {
         guard let i else { return 0 }
         return [!i.videos.isEmpty, !i.people.isEmpty, !i.reviews.isEmpty, i.collection != nil, !i.more.isEmpty, !i.facts.isEmpty].filter { $0 }.count
+    }
+}
+
+enum SectionFX {
+    #if DEBUG
+    static let flat = ProcessInfo.processInfo.arguments.contains("-flat")
+    #else
+    static let flat = false
+    #endif
+}
+
+/// A film's title page below its top: the sections, and the slide that brings the focused one up. It owns the focus
+/// inside the sections, so a move between them redraws this and the sections only.
+struct FilmPage<Header: View>: View {
+    let header: Header
+    let size: CGSize
+    let item: MediaItem
+    let info: TitleInfo?
+    let tint: Color
+    let stage: FieldStage
+    let openTitle: (MediaItem) -> Void
+    let playVideo: (TitleInfo.Video) -> Void
+    let openReview: (TitleInfo.Review) -> Void
+    @Binding var inSections: Bool
+    var debugSection: Int?
+    @Binding var cycle: Bool
+    @FocusState private var sfocus: SectionSpot?
+    @State private var heights: [Int: CGFloat] = [:]
+    @State private var fake: Int?
+
+    /// Every section's title lands on the same line (330). Where a section sits comes from the heights alone (760,
+    /// then each section and a 46 gap): a measured position includes the slide on the TV, and fed back into it the
+    /// app froze chasing itself (2026-12-14).
+    private var shift: CGFloat {
+        var at: Int?
+        if case .cell(let s, _)? = sfocus { at = s } else { at = fake ?? debugSection }
+        guard let s = at, heights[s] != nil else { return 0 }
+        let y = 760 + (0..<s).reduce(CGFloat(0)) { $0 + (heights[$1] ?? 0) + 46 }
+        return min(0, 330 - y)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            TitleSections(item: item, info: info, tint: tint, focus: $sfocus, stage: stage,
+                          openTitle: openTitle, playVideo: playVideo, openReview: openReview,
+                          onTop: { n, r in if heights[n] != r.height { heights[n] = r.height } })
+                .equatable()
+                .formPart(.sections)
+        }
+        .offset(y: shift)
+        // critically damped: the page settles without bouncing past and back
+        .animation(.smooth(duration: 0.5), value: shift)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .clipped()
+        .onChange(of: sfocus == nil && debugSection == nil) { _, out in if inSections == out { inSections = !out } }
+        #if DEBUG
+        .onChange(of: cycle) { _, go in
+            guard go else { return }
+            Task { @MainActor in
+                let n = TitleSectionsCount.of(info)
+                Hitch.shared.label = "down into sections"
+                sfocus = .cell(section: 0, column: 0)
+                try? await Task.sleep(for: .milliseconds(400))
+                let only = ProcessInfo.processInfo.arguments.contains("-shiftOnly")
+                if only { sfocus = nil }
+                for s in Array(0..<n) + Array((0..<n).reversed()) {
+                    Hitch.shared.label = "section \(s)"
+                    if only { fake = s } else { sfocus = .cell(section: s, column: 0) }
+                    try? await Task.sleep(for: .milliseconds(1300))
+                }
+                Hitch.shared.label = "across row 0"
+                for c in [1, 2, 3, 2, 1, 0] { sfocus = .cell(section: 0, column: c); try? await Task.sleep(for: .milliseconds(600)) }
+                cycle = false
+            }
+        }
+        #endif
     }
 }
