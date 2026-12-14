@@ -527,6 +527,8 @@ struct PlayerHost: View {
     @FocusState private var keyFocus: Int?
     @State private var sheetOpen = false
     @State private var tab = 0
+    /// The season shown in the Episodes tab (nil: the one playing).
+    @State private var epSeason: Int?
     @State private var tabDir = 1
     @FocusState private var sheetFocus: SheetFocus?
     @State private var picks = Picks()
@@ -824,18 +826,8 @@ struct PlayerHost: View {
                     .nativeGlassKey().focused($keyFocus, equals: 0)
             }
             if session.request.item.isShow {
-                Menu {
-                    // this season's episodes right in the menu; every other season is its own submenu, so moving from
-                    // one season to the next is plain (one long menu of every episode did not open on tvOS)
-                    let cur = session.request.season ?? 1
-                    let all = session.seasons.isEmpty ? [PlaySession.Season(number: cur, episodes: session.episodes)] : session.seasons
-                    if let here = all.first(where: { $0.number == cur }) {
-                        Section("Season \(cur)") { episodeButtons(here) }
-                    }
-                    ForEach(all.filter { $0.number != cur }) { sn in
-                        Menu("Season \(sn.number)") { episodeButtons(sn) }
-                    }
-                } label: { keyIcon("list.bullet.rectangle") }
+                // our own Episodes tab in the panel (the system menu would not open with a show's worth of episodes)
+                Button { openSheet(at: tabs.firstIndex(of: "Episodes")) } label: { keyIcon("list.bullet.rectangle") }
                     .nativeGlassKey().focused($keyFocus, equals: 0)
             }
             Menu {
@@ -906,21 +898,27 @@ struct PlayerHost: View {
 
     // MARK: the C2 sheet (v1.5 item 6)
 
-    private var tabs: [String] { ["Info"] + (session.chapters.isEmpty ? [] : ["Chapters"]) + ["Audio", "Subtitles", "Video"] }
+    private var tabs: [String] { ["Info"] + (session.request.item.isShow ? ["Episodes"] : []) + (session.chapters.isEmpty ? [] : ["Chapters"]) + ["Audio", "Subtitles", "Video"] }
     private func tabKind(_ i: Int) -> String { tabs[min(i, tabs.count - 1)] }
 
-    private func openSheet() {
+    private func openSheet(at t: Int? = nil) {
+        if let t { tab = t; epSeason = nil }
         poke()
         withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { sheetOpen = true }
         dots.sheetOpen = true; dots.chaptersTab = tabKind(tab) == "Chapters"; dots.liftTarget = liftFor(tab)
-        Task { @MainActor in try? await Task.sleep(for: .milliseconds(60)); sheetFocus = .tab(tab) }
+        // from the episodes key: straight onto the episode playing
+        let onEpisode = t != nil && tabKind(tab) == "Episodes" ? session.request.episode : nil
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60)); sheetFocus = .tab(tab)
+            if let e = onEpisode { try? await Task.sleep(for: .milliseconds(250)); sheetFocus = .episode(e) }
+        }
     }
     private func closeSheet() {
         dots.sheetOpen = false; dots.focusChapter = nil; dots.chaptersTab = false
         withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) { sheetOpen = false }
         dots.lastInput = Date()
     }
-    private func liftFor(_ t: Int) -> Double { ["Info": 330, "Chapters": 300, "Audio": 390, "Subtitles": 390, "Video": 360][tabKind(t)] ?? 330 }
+    private func liftFor(_ t: Int) -> Double { ["Info": 330, "Episodes": 400, "Chapters": 300, "Audio": 390, "Subtitles": 390, "Video": 360][tabKind(t)] ?? 330 }
     private var liftAmount: Double { sheetOpen ? liftFor(tab) : 0 }
 
     private var sheet: some View {
@@ -939,6 +937,7 @@ struct PlayerHost: View {
                     switch tabKind(tab) {
                     case "Info": infoPane
                     case "Chapters": chapterPane
+                    case "Episodes": episodesPane
                     case "Audio": tracksPane(session.audio.map(PlayerTracks.audio), ids: session.audio.map(\.id), active: session.activeAudio,
                                              pick: { session.engine.selectAudioTrack(index: $0) }, options: audioOptions)
                     case "Subtitles": subsPane
@@ -968,6 +967,7 @@ struct PlayerHost: View {
             }
             dots.chaptersTab = tabKind(tab) == "Chapters"
             if case .chapter(let c) = f { dots.focusChapter = c } else { dots.focusChapter = nil }
+            if case .season(let n) = f, n != shownSeason { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { epSeason = n } }
             dots.lastInput = Date()
         }
         .onExitCommand { closeSheet() }
@@ -988,6 +988,54 @@ struct PlayerHost: View {
                 FactRow(facts: Array(session.facts.prefix(6)))
             }
             .focusable().focused($sheetFocus, equals: .item(0))
+        }
+    }
+
+    private var shownSeason: Int { epSeason ?? session.request.season ?? 1 }
+
+    /// Every season as a chip, then the chosen season's episodes as picture cards; the one playing carries the
+    /// title's colour and a check. Choosing an episode plays it.
+    private var episodesPane: some View {
+        let all = session.seasons.isEmpty ? [PlaySession.Season(number: session.request.season ?? 1, episodes: session.episodes)] : session.seasons
+        let sn = all.first { $0.number == shownSeason } ?? all.first
+        return VStack(alignment: .leading, spacing: 22) {
+            ScrollView(.horizontal) { HStack(spacing: 10) {
+                ForEach(all) { x in
+                    Button { epSeason = x.number } label: { Text("Season \(x.number)") }
+                        .buttonStyle(ChipPill(on: x.number == shownSeason, dim: false))
+                        .focused($sheetFocus, equals: .season(x.number))
+                }
+            } }
+            .scrollClipDisabled()
+            .focusSection()
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) { LazyHStack(spacing: 24) {
+                    ForEach(Array((sn?.episodes ?? []).enumerated()), id: \.element.id) { i, e in
+                        let on = sn?.number == session.request.season && e.episodeNumber == session.request.episode
+                        Button { closeSheet(); session.play(episode: e.episodeNumber, season: sn?.number) } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Art(url: tmdbURL(e.stillPath, "w300")).frame(width: 250, height: 141).clipShape(RoundedRectangle(cornerRadius: 12))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Text("E\(e.episodeNumber)").foregroundStyle(titleTint).monospacedDigit()
+                                        if on { Image(systemName: "checkmark").foregroundStyle(titleTint) }
+                                    }
+                                    Text(e.name).foregroundStyle(.white.opacity(on ? 1 : 0.85)).lineLimit(1)
+                                }.font(.system(size: 21, weight: .semibold))
+                            }
+                            .frame(width: 250, alignment: .leading)
+                        }
+                        .buttonStyle(ChapterPress())
+                        .focused($sheetFocus, equals: .episode(e.episodeNumber))
+                        .id(i)
+                    }
+                }
+                .padding(.vertical, 12) }
+                .scrollClipDisabled()
+                .onAppear { if let i = sn?.episodes.firstIndex(where: { $0.episodeNumber == session.request.episode }) { proxy.scrollTo(i, anchor: .leading) } }
+            }
+            .frame(width: 1680, alignment: .leading)
+            .focusSection()
         }
     }
 
@@ -1258,7 +1306,7 @@ struct Picks {
     var ambientLevel: Double { [0.62, 0.85, 0.4, 0][ambientMode] }
 }
 
-enum SheetFocus: Hashable { case tab(Int), item(Int), opt(Int), chapter(Int) }
+enum SheetFocus: Hashable { case tab(Int), item(Int), opt(Int), chapter(Int), season(Int), episode(Int) }
 
 /// Pictures of moments, as Infuse does it: a second reader on the same link (the engine's FrameExtractor, which
 /// steps aside whenever playback is short of data) can picture any moment, loaded or not. The chapter stills come
