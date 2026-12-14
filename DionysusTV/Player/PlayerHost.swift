@@ -825,16 +825,15 @@ struct PlayerHost: View {
             }
             if session.request.item.isShow {
                 Menu {
-                    // every season, each under its own heading, so going from one season to the next is plain
-                    ForEach(session.seasons.isEmpty ? [PlaySession.Season(number: session.request.season ?? 1, episodes: session.episodes)] : session.seasons) { sn in
-                        Section("Season \(sn.number)") {
-                            ForEach(sn.episodes) { e in
-                                let on = sn.number == session.request.season && e.episodeNumber == session.request.episode
-                                Button { session.play(episode: e.episodeNumber, season: sn.number) } label: {
-                                    if on { Label("\(e.episodeNumber). \(e.name)", systemImage: "checkmark") } else { Text("\(e.episodeNumber). \(e.name)") }
-                                }
-                            }
-                        }
+                    // this season's episodes right in the menu; every other season is its own submenu, so moving from
+                    // one season to the next is plain (one long menu of every episode did not open on tvOS)
+                    let cur = session.request.season ?? 1
+                    let all = session.seasons.isEmpty ? [PlaySession.Season(number: cur, episodes: session.episodes)] : session.seasons
+                    if let here = all.first(where: { $0.number == cur }) {
+                        Section("Season \(cur)") { episodeButtons(here) }
+                    }
+                    ForEach(all.filter { $0.number != cur }) { sn in
+                        Menu("Season \(sn.number)") { episodeButtons(sn) }
                     }
                 } label: { keyIcon("list.bullet.rectangle") }
                     .nativeGlassKey().focused($keyFocus, equals: 0)
@@ -890,6 +889,15 @@ struct PlayerHost: View {
     }
     private var audioBinding: Binding<Int> {
         Binding(get: { session.activeAudio ?? -1 }, set: { session.engine.selectAudioTrack(index: $0) })
+    }
+
+    @ViewBuilder private func episodeButtons(_ sn: PlaySession.Season) -> some View {
+        ForEach(sn.episodes) { e in
+            let on = sn.number == session.request.season && e.episodeNumber == session.request.episode
+            Button { session.play(episode: e.episodeNumber, season: sn.number) } label: {
+                if on { Label("\(e.episodeNumber). \(e.name)", systemImage: "checkmark") } else { Text("\(e.episodeNumber). \(e.name)") }
+            }
+        }
     }
 
     private func keyIcon(_ name: String) -> some View {
