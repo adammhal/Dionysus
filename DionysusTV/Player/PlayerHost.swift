@@ -55,6 +55,10 @@ final class PlaySession: ObservableObject {
     /// Play/Pause pressed while it was still loading or seeking: applied once it plays.
     var wantsPause = false
     private var primed = false
+    /// Loaded and filling, before the dots land: nothing plays yet.
+    private var gating = false
+    /// When the dots landed: a short hiccup right after is not shown as a second loading ring.
+    private(set) var landedAt = Date.distantFuture
     /// The last real position (never the 0 of a torn-down engine).
     private(set) var lastGood = 0.0
     /// The pick the player opened with: marked in the quality list.
@@ -95,20 +99,24 @@ final class PlaySession: ObservableObject {
             try await engine.load(url: url, startPosition: at)
             // in only when it can really play: the loading ring fills to 100% with the buffer, so it never lands
             // into a second wait (Adam, 2026-12-13). Up to 12 s; it goes on once the buffer stops growing.
+            // held still while it fills (the engine may start on its own once loaded)
+            gating = true
+            if engine.state == .playing { engine.pause() }
             dots.progress = 0.88
             let t0 = Date(); var last = 0.0, still = Date()
             while Date().timeIntervalSince(t0) < 12 {
                 let ahead = dots.bufferAhead
                 dots.progress = 0.88 + 0.12 * min(1, ahead / 8)
-                if ahead >= 8 { break }
+                if ahead >= 8, !engine.isBuffering { break }
                 if ahead > last + 0.2 { last = ahead; still = Date() }
                 else if Date().timeIntervalSince(still) > (ahead > 2 ? 2.0 : 3.5) { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
             log("ready: \(String(format: "%.1f", dots.bufferAhead)) s buffered after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
             dots.progress = 1
+            gating = false
             streamFacts()
-            if request.startPaused { began() } else { engine.play() }
+            if request.startPaused { began() } else { engine.play(); if engine.state == .playing { began() } }
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -118,6 +126,7 @@ final class PlaySession: ObservableObject {
     func began() {
         guard phase == .resolving else { return }
         phase = .playing
+        landedAt = Date()
         dots.ready()
                 Task { await applyLanguageRule() }
                 startAmbient()
@@ -148,7 +157,8 @@ final class PlaySession: ObservableObject {
         }.store(in: &bag)
         engine.$state.sink { [weak self] s in
             guard let self else { return }
-            if s == .playing, self.phase == .resolving { self.began() }
+            if s == .playing, self.phase == .resolving, !self.gating { self.began() }
+            if s == .playing, self.gating { self.engine.pause() }
             if s == .playing, self.wantsPause { self.wantsPause = false; self.engine.pause() }
             self.dots.playing = s == .playing
             self.dots.paused = s == .paused
@@ -648,7 +658,7 @@ struct PlayerHost: View {
                 if f == nil, old != nil { menuFrom = old; menuAt = Date() }
                 if f != nil { menuFrom = nil }
             }
-            if session.waiting && session.phase == .playing { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
+            if session.waiting && session.phase == .playing && Date().timeIntervalSince(session.landedAt) > 3 { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
             if case .failed = session.phase { failed }
         }
         .frame(width: PW, height: PH, alignment: .topLeading)
