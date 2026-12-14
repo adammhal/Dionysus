@@ -635,6 +635,9 @@ struct V1ActionRow: View {
             .opacity(panel ? 0.25 : 1).scaleEffect(panel ? 0.97 : 1, anchor: .leading)
             .animation(.bouncy(duration: 0.45), value: panel)
             keyOrPanel
+                // the Sources key's focus lift, on the whole glass group (see ClearGlassKey)
+                .scaleEffect(focus.wrappedValue == .sources && !panel ? 1.06 : 1, anchor: .center)
+                .animation(.spring(response: 0.3, dampingFraction: 0.75), value: focus.wrappedValue == .sources)
                 .offset(x: keyX)
         }
         .overlay(alignment: .bottomLeading) {
@@ -744,6 +747,8 @@ struct ClearGlassKey: ButtonStyle {
     var id: String? = nil
     var ns: Namespace.ID? = nil
     func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, fill: fill, corner: corner, id: id, ns: ns) }
+    // a key inside a glass container (Sources) does not scale itself: the container stretched the glass when it did,
+    // so its row lifts it instead
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
         let fill: Color?, corner: CGFloat
@@ -755,7 +760,7 @@ struct ClearGlassKey: ButtonStyle {
                 .foregroundStyle(.white)
                 .glassEffect(.clear.tint(tint).interactive(), in: .rect(cornerRadius: corner))
             Group { if let id, let ns { glass.glassEffectID(id, in: ns) } else { glass } }
-                .scaleEffect(configuration.isPressed ? 0.97 : focused ? 1.06 : 1)
+                .scaleEffect(id != nil ? 1 : configuration.isPressed ? 0.97 : focused ? 1.06 : 1)
                 .animation(.spring(response: 0.3, dampingFraction: 0.75), value: focused)
                 .animation(.spring(response: 0.2, dampingFraction: 0.8), value: configuration.isPressed)
         }

@@ -33,6 +33,8 @@ final class PlayDots {
         /// Where it came from on the page, and where it was when it began to land or to go home.
         var ox = 0.0, oy = 0.0, sx = 0.0, sy = 0.0
         var ring = 0.0
+        /// When it sets off from the page (wider than `delay`, which also times the landing and must stay short).
+        var gather = 0.0
     }
     private(set) var dots: [Dot] = []
 
@@ -102,7 +104,8 @@ final class PlayDots {
         }
         dots = (0..<n).map { i in
             let y = 1 - (2 * Double(i) + 1) / Double(n), r = sqrt(max(0, 1 - y * y)), phi = Double(i) * golden
-            var d = Dot(ux: cos(phi) * r, uy: y, uz: sin(phi) * r, delay: Double.random(in: 0...0.45))
+            var d = Dot(ux: cos(phi) * r, uy: y, uz: sin(phi) * r, delay: Double.random(in: 0...0.25))
+            d.gather = Double.random(in: 0...0.45)
             // short of page dots (or none, on a rebuilt player): the rest start anywhere on the screen
             if let o = pool[safe: i] { d.ox = o.x; d.oy = o.y } else { d.ox = .random(in: -40...(PW + 40)); d.oy = .random(in: -40...(PH + 40)) }
             d.ring = atan2(d.uy, d.ux)
@@ -120,7 +123,7 @@ final class PlayDots {
     private static let gatherW = sqrt(45.0), gatherZ = 0.82
     private func early(_ d: Dot, _ time: Double, swell: Double) -> (Double, Double, Double, Double) {
         let s = Self.project(d.ux, d.uy, d.uz, time, swell: swell)
-        let u = max(0, time - d.delay * 0.6)
+        let u = max(0, time - d.gather)
         let wd = Self.gatherW * sqrt(1 - Self.gatherZ * Self.gatherZ)
         let f = exp(-Self.gatherZ * Self.gatherW * u) * (cos(wd * u) + Self.gatherZ * Self.gatherW / wd * sin(wd * u))
         _ = s
@@ -287,7 +290,7 @@ final class PlayDots {
             }
         }
         for q in 0..<4 { ctx.fill(paths[q], with: .color(accent.opacity((0.22 + 0.78 * (Double(q) + 0.5) / 4) * glow))) }
-        for q in 4..<8 { let g = (Double(q - 4) + 0.5) / 4; ctx.fill(paths[q], with: .color(accent.opacity(0.6 * (1 - g) + 0.24 * g))) }
+        for q in 4..<8 { let g = Double(q - 4) / 3; ctx.fill(paths[q], with: .color(accent.opacity(0.6 * (1 - g) + 0.45 * g))) }
         ctx.fill(watched, with: .color(Accent.lit(accent)))
     }
 
@@ -331,7 +334,8 @@ final class PlayDots {
             else if let r = introRange, r.contains(ts) { dot(&intro, x, y, 2) }
             else { dot(&rest, x, y, 2) }
         }
-        if barFocused && controlsOn && !sheetOpen {
+        let sinceLand = landAt.map { min(1, max(0, (t - $0 - landingLen) / 0.5)) } ?? 1
+        if barFocused && controlsOn && !sheetOpen && sinceLand > 0 {
             // focus on the bar: the watched dots light up with a soft halo under them (Adam, 2026-12-13)
             var halo = Path()
             for i in 0..<slotCount {
@@ -339,13 +343,16 @@ final class PlayDots {
                 guard x < playheadX else { break }
                 dot(&halo, x, scrubY - lift - lift(x, playhead: crest, height: bump), 6)
             }
-            ctx.fill(halo, with: .color(Accent.lit(accent).opacity(0.16)))
-            ctx.fill(played, with: .color(.white))
+            ctx.fill(halo, with: .color(Accent.lit(accent).opacity(0.16 * sinceLand)))
+            ctx.fill(played, with: .color(Accent.lit(accent)))
+            ctx.fill(played, with: .color(.white.opacity(sinceLand)))
         } else {
             ctx.fill(played, with: .color(Accent.lit(accent)))
         }
         // buffered reads as grey, not loaded as a darker gold, so the three hold apart over a bright picture too
-        ctx.fill(buffered, with: .color(.white.opacity(0.6)))
+        // the loaded-ahead grey fades in after landing (it switched on in one frame: the flicker)
+        ctx.fill(buffered, with: .color(accent.opacity(0.45 * (1 - sinceLand))))
+        ctx.fill(buffered, with: .color(.white.opacity(0.6 * sinceLand)))
         ctx.fill(intro, with: .color(accent.opacity(0.62)))
         ctx.fill(rest, with: .color(accent.opacity(0.45)))
         ctx.fill(marks, with: .color(accent.opacity(chaptersTab ? 0.95 : 0.7)))
