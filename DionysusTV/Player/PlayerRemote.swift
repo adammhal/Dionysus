@@ -17,6 +17,8 @@ struct ScrubSurface: UIViewRepresentable {
     var onClick: () -> Void
     var onMenu: () -> Bool
     var onDown: () -> Void
+    /// The bar gained or lost focus (a key, or a menu the system opened, has it instead).
+    var onFocus: (Bool) -> Void = { _ in }
     func makeUIView(context: Context) -> SurfaceView { let v = SurfaceView(); v.h = self; return v }
     func updateUIView(_ v: SurfaceView, context: Context) { v.h = self }
 }
@@ -80,6 +82,10 @@ final class SurfaceView: UIView, UIGestureRecognizerDelegate {
     required init?(coder: NSCoder) { fatalError() }
     private var holdWork: DispatchWorkItem?, held = false
     override var canBecomeFocused: Bool { true }
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if context.nextFocusedView === self { h?.onFocus(true) } else if context.previouslyFocusedView === self { h?.onFocus(false) }
+    }
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard let p = g as? UIPanGestureRecognizer else { return true }
         let v = p.velocity(in: self); return abs(v.x) > abs(v.y)

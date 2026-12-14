@@ -440,6 +440,8 @@ struct PlayerHost: View {
     @State private var syncing = false
     @State private var picOn = false
     @State private var leaving = false
+    /// Only the bar itself hides on its own: a focused key or an open menu (subtitles, audio) keeps everything up.
+    @State private var barHasFocus = true
     /// Type and keys: the title's (logo) colour, resolved on the page before Play. Dots stay on session.dots.accent (art).
     private var titleTint: Color { Accent.cached(session.request.item) ?? session.dots.accent }
 
@@ -547,7 +549,8 @@ struct PlayerHost: View {
                     if dots.scrubPos != nil { cancelScrub(); poke(); return true }
                     leave(); return true
                 },
-                onDown: { if dots.landed { openSheet() } })
+                onDown: { if dots.landed { openSheet() } },
+                onFocus: { barHasFocus = $0 })
                 .frame(width: PW, height: 190)
                 .offset(y: PH - 190)
                 .disabled(sheetOpen)
@@ -1053,7 +1056,7 @@ struct PlayerHost: View {
     private func watchHide() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(250))
-            if controlsShown, !sheetOpen, keyFocus == nil, dots.scrubPos == nil, session.engine.state == .playing,
+            if controlsShown, !sheetOpen, keyFocus == nil, barHasFocus, dots.scrubPos == nil, session.engine.state == .playing,
                Date().timeIntervalSince(dots.lastInput) > 3.5 {
                 withAnimation(.smooth(duration: 0.3)) { controlsShown = false }
                 dots.controlsOn = false; dots.showsEndTime = false
