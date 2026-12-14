@@ -123,7 +123,7 @@ final class PlayDots {
     private static let gatherW = sqrt(45.0), gatherZ = 0.82
     private func early(_ d: Dot, _ time: Double, swell: Double) -> (Double, Double, Double, Double) {
         let s = Self.project(d.ux, d.uy, d.uz, time, swell: swell)
-        let u = max(0, time - d.gather)
+        let u = max(0, time - gatherStart - d.gather)
         let wd = Self.gatherW * sqrt(1 - Self.gatherZ * Self.gatherZ)
         let f = exp(-Self.gatherZ * Self.gatherW * u) * (cos(wd * u) + Self.gatherZ * Self.gatherW / wd * sin(wd * u))
         _ = s
@@ -145,10 +145,24 @@ final class PlayDots {
 
     /// The picture is ready: land the dots no sooner than the minimum hold. Each takes the scrubber column of its
     /// angle (clockwise from the top) at the moment it leaves.
+    /// When the current gather began (0 for the first; later ones start where the bar is).
+    private var gatherStart = 0.0
+    /// Switching to another episode or film inside the player: the bar's dots gather back into the loading ring,
+    /// which fills with the new stream and lands again once it can really play (Adam, 2026-12-13).
+    func regather() {
+        guard landAt != nil, leaveAt == nil else { return }
+        for i in dots.indices {
+            // from where each one sits on the bar now
+            let x = dots[i].slotX
+            dots[i].ox = x; dots[i].oy = scrubY - lift(x, playhead: crest, height: bump)
+        }
+        landAt = nil; gatherStart = t; progress = 0; shown = 0
+        scrubPos = nil; runLevel = 0; glideFrom = nil; duration = 0; playhead = 0; engineTime = 0
+    }
     func ready() {
         guard landAt == nil, leaveAt == nil else { return }
         // cached: the sphere only holds about 1.25 s in all
-        let at = max(minHold, t)
+        let at = max(gatherStart + minHold, t)
         let angles = dots.map { d -> Double in
             let p = Self.project(d.ux, d.uy, d.uz, at, swell: 1)
             var th = atan2(p.0 - sphereCX, -(p.1 - sphereCY)); if th < 0 { th += 2 * .pi }

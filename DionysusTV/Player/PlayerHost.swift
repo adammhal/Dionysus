@@ -327,9 +327,12 @@ final class PlaySession: ObservableObject {
     func play(episode n: Int, season: Int? = nil) {
         guard request.item.isShow else { return }
         stop()
+        dots.regather()
         thumbs.reset()
         subOffers = nil; subPicked = nil; sidecar = nil
         request = PlayRequest(item: request.item, season: season ?? request.season, episode: n)
+        thumbs.open(request.item.key + "-" + String(request.season ?? 0) + "-" + String(request.episode ?? 0))
+        primed = false
         sync = PlaySync(req: request)
         phase = .resolving
         resolved = nil
@@ -339,7 +342,11 @@ final class PlaySession: ObservableObject {
     /// Another film of the collection.
     func play(movie m: Movie) {
         stop()
+        dots.regather()
         request = PlayRequest(item: .movie(m), season: nil, episode: nil)
+        thumbs.reset(); thumbs.open(request.item.key + "-0-0"); primed = false
+        subOffers = nil; subPicked = nil; sidecar = nil
+        Task { dots.accent = await Accent.ofArt(request.item) }
         sync = PlaySync(req: request)
         phase = .resolving
         resolved = nil
@@ -595,6 +602,12 @@ struct PlayerHost: View {
         .task { await watchHide() }
         .task { await watchSeek() }
         .onChange(of: session.phase) { _, p in
+            if p == .resolving {
+                // another episode or film: the picture and keys go, the bar's dots become the loading ring again
+                withAnimation(.smooth(duration: 0.4)) { picOn = false; controlsShown = false }
+                dots.controlsOn = false
+                return
+            }
             guard p == .playing else { return }
             // the picture 0.45 s into the landing, the controls at 1.05 s, under the same dots
             Task { @MainActor in
@@ -1002,7 +1015,9 @@ struct PlayerHost: View {
             ScrollView(.horizontal) { HStack(spacing: 10) {
                 ForEach(all) { x in
                     Button { epSeason = x.number } label: { Text("Season \(x.number)") }
-                        .buttonStyle(ChipPill(on: x.number == shownSeason, dim: false))
+                        .buttonStyle(SeasonChip(on: x.number == shownSeason) {
+                            if x.number != shownSeason { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { epSeason = x.number } }
+                        })
                         .focused($sheetFocus, equals: .season(x.number))
                 }
             } }
@@ -1330,10 +1345,16 @@ final class ThumbStore: ObservableObject {
     /// The stream link, for the second reader.
     var streamURL: URL?
     /// Pictures kept on disk per title and episode, so a second open has its chapters and previews at once.
-    private let dir: URL
+    private var dir: URL
     init(engine: AetherEngine, key: String) {
         self.engine = engine
+        dir = URL(fileURLWithPath: "/")
+        open(key)
+    }
+    /// Points the store at a title's own folder (a new episode in the same player gets its own pictures).
+    func open(_ key: String) {
         let safe = key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        onDisk = []; order = []; images = [:]
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("thumbs/" + safe, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // only the list of what is on disk, off the main thread; each picture is read when it is shown. Reading

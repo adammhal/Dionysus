@@ -223,6 +223,23 @@ struct TabPill: ButtonStyle {
     }
 }
 
+/// A season chip: a ChipPill that also reports focus, so landing on a season shows its episodes at once (the
+/// panel's focus change alone only caught it after leaving the row and coming back).
+struct SeasonChip: ButtonStyle {
+    let on: Bool
+    let focused: () -> Void
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, on: on, focused: focused) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let on: Bool, focused: () -> Void
+        @Environment(\.isFocused) private var isFocused
+        var body: some View {
+            ChipPill(on: on, dim: false).makeBody(configuration: configuration)
+                .onChange(of: isFocused) { _, f in if f { focused() } }
+        }
+    }
+}
+
 /// A choice: plain words; the chosen one has a lamp dot; focus is a white pill.
 struct ChipPill: ButtonStyle {
     let on: Bool, dim: Bool
