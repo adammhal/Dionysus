@@ -266,6 +266,18 @@ struct HomeView: View {
             .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
     }
 
+    @ViewBuilder private func shelves(_ copy: Int) -> some View {
+        ForEach(rows) { row in
+            let rid = "\(copy)|\(row.id)"
+            HomeShelf(row: row, current: currentRow == rid, copy: copy, focus: $focus,
+                      onFocusEntry: { e in if row.id == "continue", copy == 0 { heroID = e.id }; currentRow = rid; fieldArt = e.item },
+                      onFocusRow: { currentRow = rid },
+                      onFocusItem: { fieldArt = $0 },
+                      onHold: { item, frame, e in withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { menu = (item, frame, e) } })
+                .id(rid)
+        }
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             ZStack(alignment: .topLeading) {
@@ -274,8 +286,9 @@ struct HomeView: View {
                     HeroBackdrop(item: e.item)
                         .opacity(1 - depth)
                 }
+                // spacing 34 on Home (about 2350 dots, not 3036): the rows scroll over it
                 DotFieldView(stage: stage, art: (fieldArt ?? heroEntry?.item).flatMap { $0.backdropPath ?? $0.posterPath },
-                             clearReach: 34, clearFloor: 0)
+                             spacing: 34, clearReach: 34, clearFloor: 0)
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
                         // the hero's fixed slots (spec §2.3): the keys are the only focusable part
@@ -284,19 +297,17 @@ struct HomeView: View {
                             .opacity(1 - depth)
                             .offset(y: -80 * depth)
                             .blur(radius: 4 * depth)
+                        // the first pass of rows is built whole (a lazy stack had not made the next rows yet, so holding
+                        // Down stopped after about three); the passes after it stay lazy
+                        VStack(alignment: .leading, spacing: 46) { shelves(0) }
+                            .opacity(rowsAlpha)
+                            .disabled(menu != nil)
                         LazyVStack(alignment: .leading, spacing: 46) {
-                            ForEach(0..<copies, id: \.self) { copy in
-                                ForEach(rows) { row in
-                                    let rid = "\(copy)|\(row.id)"
-                                    HomeShelf(row: row, current: currentRow == rid, copy: copy, focus: $focus,
-                                              onFocusEntry: { e in if row.id == "continue", copy == 0 { heroID = e.id }; currentRow = rid; fieldArt = e.item },
-                                              onFocusRow: { currentRow = rid },
-                                              onFocusItem: { fieldArt = $0 },
-                                              onHold: { item, frame, e in withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { menu = (item, frame, e) } })
-                                        .id(rid)
-                                }
+                            ForEach(1..<copies, id: \.self) { copy in
+                                shelves(copy)
                             }
                         }
+                        .padding(.top, 46)
                         .padding(.bottom, 120)
                         .opacity(rowsAlpha)
                         .disabled(menu != nil)
@@ -576,7 +587,11 @@ private struct HomeShelf: View {
             .scrollClipDisabled()
         }
         .focusSection()
+        // pictures download once the row is within about a screen (the first pass is built whole)
+        .onScrollVisibilityChange(threshold: 0.001) { v in if v { near = true } }
+        .environment(\.artNear, near)
     }
+    @State private var near = false
 
     /// Enter on an episode card plays it; on a film or a show it opens the title page (spec §4.3).
     private func open(_ e: ContinueEntry) {

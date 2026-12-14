@@ -21,6 +21,9 @@ struct Art: View {
     let url: URL?
     @State private var image: UIImage?
     @State private var shown: URL?
+    /// Off while its row is still far from the screen (Home builds every row of its first pass, so holding Down
+    /// always has a row to move to); the download starts once it is near.
+    @Environment(\.artNear) private var near
 
     var body: some View {
         let memo = url.flatMap { ArtMemo.cache.object(forKey: $0 as NSURL) }
@@ -31,11 +34,20 @@ struct Art: View {
                 Color.clear
             }
         }
-        .task(id: url) {
-            guard let url, ArtMemo.cache.object(forKey: url as NSURL) == nil else { return }
-            guard let (data, _) = try? await URLSession.shared.data(from: url), let ui = UIImage(data: data) else { return }
-            ArtMemo.cache.setObject(ui, forKey: url as NSURL)
-            withAnimation(.easeOut(duration: 0.45)) { image = ui; shown = url }
+        .task(id: near ? url : nil) {
+            guard near, let url, ArtMemo.cache.object(forKey: url as NSURL) == nil else { return }
+            // a picture must always arrive (Home Alone's never did: one failed request, never asked again): three
+            // tries, the last at a smaller size
+            let smaller = URL(string: url.absoluteString.replacingOccurrences(of: "/w500/", with: "/w342/").replacingOccurrences(of: "/original/", with: "/w1280/"))
+            for (i, u) in [url, url, smaller ?? url].enumerated() {
+                if i > 0 { try? await Task.sleep(for: .milliseconds(600 * i)) }
+                guard !Task.isCancelled else { return }
+                if let (data, resp) = try? await URLSession.shared.data(from: u), (resp as? HTTPURLResponse)?.statusCode == 200, let ui = UIImage(data: data) {
+                    ArtMemo.cache.setObject(ui, forKey: url as NSURL)
+                    withAnimation(.easeOut(duration: 0.45)) { image = ui; shown = url }
+                    return
+                }
+            }
         }
     }
 }
@@ -287,3 +299,7 @@ struct LampDrift: View {
         .ignoresSafeArea()
     }
 }
+
+
+private struct ArtNearKey: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues { var artNear: Bool { get { self[ArtNearKey.self] } set { self[ArtNearKey.self] = newValue } } }
