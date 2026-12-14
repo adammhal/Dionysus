@@ -280,22 +280,50 @@ final class PlaySession: ObservableObject {
     @Published var liveQuality = ""
 
     /// The same moment, another quality.
+    /// Another copy at the same moment (Adam, 2026-12-13): two releases rarely start together (a WEB-DL measured 7.8 s
+    /// off the 4K Blu-ray), so the server listens to both and says where they line up. The current copy keeps
+    /// playing while it measures; the new one then opens at the matching moment, not the same clock time.
+    private static var offsets: [String: Double] = [:]
     func switchTo(_ alt: PlayResolve.Candidate) async {
-        guard let r = resolved, alt.magnet != r.chosen.magnet else { return }
-        let at = dots.engineTime
-        waiting = true
-        defer { waiting = false }
-        guard let s = try? await PlayResolve.open(alt, match: r.match), let url = URL(string: s.download) else { return }
+        guard let r = resolved, alt.magnet != r.chosen.magnet, let from = URL(string: r.stream.download) else { return }
+        let t0 = Date()
+        guard let s = try? await PlayResolve.open(alt, match: r.match), let url = URL(string: s.download) else { log("quality: could not open"); return }
+        let pair = r.chosen.magnet + ">" + alt.magnet
+        var offset = Self.offsets[pair]
+        if offset == nil, let o = await Self.align(from: from, to: url, at: dots.engineTime, lang: lang.language) {
+            offset = o; Self.offsets[pair] = o; Self.offsets[alt.magnet + ">" + r.chosen.magnet] = -o
+        }
+        let target = max(0, dots.engineTime + (offset ?? 0))
+        let wasPlaying = engine.state == .playing
+        log("quality: offset \(offset.map { String(format: "%+.2f", $0) } ?? "none") s, measured in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, opening at \(Int(target)) s")
+        seekingTo = target
+        defer { seekingTo = nil }
         resolved = PlayResolve.Resolved(stream: s, chosen: alt, match: r.match, candidates: r.candidates)
-        try? await engine.load(url: url, startPosition: at)
-        engine.play()
-        // the new file may start elsewhere: put it back on the same moment once it plays
-        for _ in 0..<40 where engine.state != .playing { try? await Task.sleep(for: .milliseconds(100)) }
-        if abs(engine.clock.currentTime - at) > 2 { await engine.seek(to: at, exact: true) }
+        try? await engine.load(url: url, startPosition: target)
+        if wasPlaying { engine.play() }
+        for _ in 0..<40 where engine.state != .playing && engine.state != .paused { try? await Task.sleep(for: .milliseconds(100)) }
+        if abs(engine.clock.currentTime - target) > 1.5 { await engine.seek(to: target, exact: true) }
+        dots.engineTime = target; dots.playhead = target
         thumbs.reset()
         thumbs.streamURL = url
-        thumbs.prime(duration: engine.duration, chapters: chapters.map(\.startSeconds), around: at)
+        thumbs.prime(duration: engine.duration, chapters: chapters.map(\.startSeconds), around: target)
         streamFacts()
+        log("quality: switched in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, now at \(Int(engine.clock.currentTime)) s")
+    }
+
+    /// The server's alignment: seconds to add to the playing copy's time to reach the same moment in the other.
+    private static func align(from: URL, to: URL, at: Double, lang: String) async -> Double? {
+        guard let u = URL(string: "https://dionysus-server-py-production.up.railway.app/api/v1/align") else { return nil }
+        var q = URLRequest(url: u, timeoutInterval: 30)
+        q.httpMethod = "POST"
+        q.setValue("Bearer \(Secrets.syncToken)", forHTTPHeaderField: "Authorization")
+        q.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        q.httpBody = try? JSONSerialization.data(withJSONObject: ["from_url": from.absoluteString, "to_url": to.absoluteString, "at": at, "lang": lang])
+        guard let (d, _) = try? await URLSession.shared.data(for: q),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { log("quality: align unreachable"); return nil }
+        log("quality: align says \(j["offset_s"] ?? "?") (\(j["confidence"] ?? "?"), \(j["took_s"] ?? "?") s)")
+        guard (j["confidence"] as? String) != "none" else { return nil }
+        return j["offset_s"] as? Double
     }
 
     /// The same moment, the other quality (1080p and 4K).
