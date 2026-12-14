@@ -5,7 +5,7 @@ import SwiftUI
 // the Form opening follow in later phases.
 
 /// One Continue Watching or New Episodes entry: a title, and where to pick it up.
-struct ContinueEntry: Identifiable {
+struct ContinueEntry: Identifiable, Codable {
     let id: String
     let item: MediaItem
     let season: Int?
@@ -20,8 +20,8 @@ struct ContinueEntry: Identifiable {
     }
 }
 
-struct HomeRow: Identifiable {
-    enum Shape { case portrait, landscape, top10, collection }
+struct HomeRow: Identifiable, Codable {
+    enum Shape: String, Codable { case portrait, landscape, top10, collection }
     let id: String
     let title: String
     let shape: Shape
@@ -32,7 +32,7 @@ struct HomeRow: Identifiable {
     var collections: [HomeCollection] = []
 }
 
-struct HomeCollection: Identifiable {
+struct HomeCollection: Identifiable, Codable {
     let id: Int
     let name: String
     let poster: String?
@@ -54,10 +54,49 @@ private struct SyncContinueResponse: Decodable {
 
 @MainActor
 final class HomeModel: ObservableObject {
+    /// One Home for the Home, Movies and Shows tabs: each had its own and the whole load ran three times.
+    static let shared = HomeModel()
     @Published var continueItems: [ContinueEntry] = []
     @Published var rows: [HomeRow] = []
     @Published var error: Error?
     @Published var loaded = false
+    /// The server has not answered for a while: it is waking (Railway sleeps it when idle).
+    @Published var serverWaking = false
+
+    private struct Snapshot: Codable { let rows: [HomeRow]; let continueItems: [ContinueEntry]; let at: Date }
+    private static let snapURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("home-v1.json")
+    private var lastLoad = Date.distantPast
+
+    /// Home as it was last time, on screen at once; the fresh rows replace it when they arrive.
+    init() {
+        if let d = try? Data(contentsOf: Self.snapURL), let s = try? JSONDecoder().decode(Snapshot.self, from: d) {
+            rows = s.rows; continueItems = s.continueItems; loaded = true
+        }
+    }
+    private func save() {
+        let s = Snapshot(rows: rows, continueItems: continueItems, at: Date())
+        let url = Self.snapURL
+        Task.detached(priority: .utility) { if let d = try? JSONEncoder().encode(s) { try? d.write(to: url, options: .atomic) } }
+    }
+
+    /// Loads once per launch (and again if it is old), however many tabs ask. The work is its own task: a tab
+    /// that goes away must not cancel it for the others (it did, and Home came up empty).
+    private var loadTask: Task<Void, Never>?
+    func load() async {
+        if let t = loadTask { await t.value; return }
+        guard Date().timeIntervalSince(lastLoad) > 300 else { return }
+        let t = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let t0 = Date()
+            await self.fetch()
+            log("home: \(self.rows.count) rows in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
+            self.lastLoad = Date()
+            if !self.rows.isEmpty { self.save() }
+            self.loadTask = nil
+        }
+        loadTask = t
+        await t.value
+    }
 
     private static let syncURL = URL(string: "https://dionysus-server-py-production.up.railway.app/api/v1/sync/continue?limit=20")!
     private static let collectionNames = ["The Dark Knight Collection", "Dune Collection", "Star Wars Collection", "The Lord of the Rings Collection",
@@ -79,7 +118,7 @@ final class HomeModel: ObservableObject {
         ("Big-Screen Epics", "with_runtime.gte=150&sort_by=vote_average.desc&vote_count.gte=1500"),
     ]
 
-    func load() async {
+    private func fetch() async {
         let api = APIService.shared
         async let trendingMovies = try? api.fetchMovies(from: "/trending/movie/week")
         async let trakt: Void = TraktDiscover.shared.refresh()
@@ -90,11 +129,18 @@ final class HomeModel: ObservableObject {
         continueItems = cont
 
         let day = Int(Date().timeIntervalSince1970 / 86_400)
+        // all at once, kept in their order
+        let picks = (0..<9).map { Self.themes[(day + $0) % Self.themes.count] }
+        let found = await withTaskGroup(of: (Int, [Movie]).self) { g in
+            for (i, t) in picks.enumerated() { g.addTask { (i, (try? await api.discoverMovies(t.1)) ?? []) } }
+            var r: [Int: [Movie]] = [:]
+            for await (i, m) in g { r[i] = m }
+            return r
+        }
         var themed: [HomeRow] = []
-        for offset in 0..<9 {
-            let (title, query) = Self.themes[(day + offset) % Self.themes.count]
-            if let movies = try? await api.discoverMovies(query), !movies.isEmpty {
-                themed.append(HomeRow(id: "theme-\(title)", title: title, shape: .portrait, items: movies.map(MediaItem.movie)))
+        for (i, t) in picks.enumerated() {
+            if let movies = found[i], !movies.isEmpty {
+                themed.append(HomeRow(id: "theme-\(t.0)", title: t.0, shape: .portrait, items: movies.map(MediaItem.movie)))
             }
         }
         // Because You Watched, from Trakt movie history, as one of the themed rows
@@ -106,15 +152,29 @@ final class HomeModel: ObservableObject {
             themed.insert(HomeRow(id: "because", title: "Because You Watched \(seedTitle)", shape: .portrait, items: recs.prefix(20).map(MediaItem.movie)), at: min(1, themed.count))
         }
 
-        var cols: [HomeCollection] = []
-        for name in Self.collectionNames {
-            guard let hit = try? await api.searchCollections(name).first, let d = try? await api.fetchCollection(id: hit.id), d.parts.count > 1 else { continue }
-            let films = d.parts.sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }.map(MediaItem.movie)
-            cols.append(HomeCollection(id: d.id, name: d.name, poster: d.poster_path, films: films))
+        let names = Self.collectionNames
+        let colFound = await withTaskGroup(of: (Int, HomeCollection?).self) { g in
+            for (i, name) in names.enumerated() {
+                g.addTask {
+                    guard let hit = try? await api.searchCollections(name).first, let d = try? await api.fetchCollection(id: hit.id), d.parts.count > 1 else { return (i, nil) }
+                    let films = d.parts.sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }.map(MediaItem.movie)
+                    return (i, HomeCollection(id: d.id, name: d.name, poster: d.poster_path, films: films))
+                }
+            }
+            var r: [Int: HomeCollection] = [:]
+            for await (i, c) in g { if let c { r[i] = c } }
+            return r
         }
+        let cols = names.indices.compactMap { colFound[$0] }
 
-        var again: [MediaItem] = []
-        for id in watchedMovieIDs.prefix(14) { if let m = try? await api.fetchMovie(id: id) { again.append(.movie(m)) } }
+        let againIDs = Array(watchedMovieIDs.prefix(14))
+        let againFound = await withTaskGroup(of: (Int, Movie?).self) { g in
+            for (i, id) in againIDs.enumerated() { g.addTask { (i, try? await api.fetchMovie(id: id)) } }
+            var r: [Int: Movie] = [:]
+            for await (i, m) in g { if let m { r[i] = m } }
+            return r
+        }
+        let again: [MediaItem] = againIDs.indices.compactMap { againFound[$0].map(MediaItem.movie) }
 
         // spec §3.9: Continue Watching, New Episodes, Top 10, For You, three themed, Watchlist, three themed,
         // Collections, three themed, Watch Again
@@ -157,29 +217,47 @@ final class HomeModel: ObservableObject {
         var out: [ContinueEntry] = []
         let token = Secrets.syncToken
         if !token.isEmpty {
-            var request = URLRequest(url: Self.syncURL)
+            var request = URLRequest(url: Self.syncURL, timeoutInterval: 45)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            if let (data, response) = try? await URLSession.shared.data(for: request),
+            // a sleeping server takes 10 to 20 s to answer its first call: after 2 s, Home says it is waking
+            let waking = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                withAnimation(V1.fade) { self?.serverWaking = true }
+            }
+            let answer = try? await URLSession.shared.data(for: request)
+            waking.cancel()
+            if serverWaking { withAnimation(V1.fade) { serverWaking = false } }
+            if let (data, response) = answer,
                (response as? HTTPURLResponse)?.statusCode == 200,
                let decoded = try? JSONDecoder().decode(SyncContinueResponse.self, from: data) {
-                for entry in decoded.items {
-                    let item: MediaItem?
-                    if entry.media_type == "tv" {
-                        item = (try? await APIService.shared.fetchTVShow(id: entry.tmdb_id)).map(MediaItem.tvShow)
-                    } else {
-                        item = (try? await APIService.shared.fetchMovie(id: entry.tmdb_id)).map(MediaItem.movie)
+                let items = decoded.items
+                let built = await withTaskGroup(of: (Int, ContinueEntry?).self) { g in
+                    for (i, entry) in items.enumerated() {
+                        g.addTask {
+                            let item: MediaItem?
+                            if entry.media_type == "tv" {
+                                item = (try? await APIService.shared.fetchTVShow(id: entry.tmdb_id)).map(MediaItem.tvShow)
+                            } else {
+                                item = (try? await APIService.shared.fetchMovie(id: entry.tmdb_id)).map(MediaItem.movie)
+                            }
+                            guard let item else { return (i, nil) }
+                            let pos = entry.position_s ?? 0, dur = entry.duration_s ?? 0
+                            var name: String?
+                            if let s = entry.season, let e = entry.episode {
+                                name = (try? await APIService.shared.fetchSeasonDetails(tvShowId: entry.tmdb_id, seasonNumber: s))?.episodes.first { $0.episodeNumber == e }?.name
+                            }
+                            return (i, ContinueEntry(id: item.key + "-\(entry.season ?? 0)-\(entry.episode ?? 0)", item: item,
+                                                     season: entry.season, episode: entry.episode,
+                                                     progress: dur > 0 ? min(1, pos / dur) : 0,
+                                                     minutesLeft: dur > pos ? Int((dur - pos) / 60) : nil, episodeName: name))
+                        }
                     }
-                    guard let item else { continue }
-                    let pos = entry.position_s ?? 0, dur = entry.duration_s ?? 0
-                    var name: String?
-                    if let s = entry.season, let e = entry.episode {
-                        name = (try? await APIService.shared.fetchSeasonDetails(tvShowId: entry.tmdb_id, seasonNumber: s))?.episodes.first { $0.episodeNumber == e }?.name
-                    }
-                    out.append(ContinueEntry(id: item.key + "-\(entry.season ?? 0)-\(entry.episode ?? 0)", item: item,
-                                             season: entry.season, episode: entry.episode,
-                                             progress: dur > 0 ? min(1, pos / dur) : 0,
-                                             minutesLeft: dur > pos ? Int((dur - pos) / 60) : nil, episodeName: name))
+                    var r: [Int: ContinueEntry] = [:]
+                    for await (i, e) in g { if let e { r[i] = e } }
+                    return r
                 }
+                out = items.indices.compactMap { built[$0] }
             }
         }
         if !out.isEmpty { return out }
@@ -198,7 +276,7 @@ struct HomeView: View {
     enum Filter { case all, movies, shows }
 
     var filter: Filter = .all
-    @StateObject private var model = HomeModel()
+    @ObservedObject private var model = HomeModel.shared
     @ObservedObject private var hidden = HiddenTitles.shared
     @EnvironmentObject private var router: TVRouter
     @State private var path = NavigationPath()
@@ -317,6 +395,10 @@ struct HomeView: View {
                 }
             }
             .overlay(alignment: .topLeading) { if let m = menu { holdMenu(m) } }
+            // the server is asleep and waking (Railway idles it): a status, never a blank screen
+            .overlay(alignment: .topTrailing) {
+                if model.serverWaking { ServerWaking().padding(.top, 50).padding(.trailing, 80).transition(.opacity.combined(with: .offset(y: -12))) }
+            }
             .environment(\.homeStage, stage)
 
             .ignoresSafeArea()
@@ -971,3 +1053,30 @@ private struct HeroBlockLayer: View {
 
 private struct RowOnScreenKey: EnvironmentKey { static let defaultValue = true }
 extension EnvironmentValues { var rowOnScreen: Bool { get { self[RowOnScreenKey.self] } set { self[RowOnScreenKey.self] = newValue } } }
+
+
+/// The server waking: a small glass pill, three dots running a slow wave.
+private struct ServerWaking: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
+                let t = tl.date.timeIntervalSinceReferenceDate
+                HStack(spacing: 6) {
+                    ForEach(0..<3, id: \.self) { i in
+                        Circle().fill(Theme.lamp).frame(width: 7, height: 7)
+                            .opacity(0.35 + 0.65 * (0.5 + 0.5 * sin(t * 4 - Double(i) * 0.9)))
+                    }
+                }
+            }
+            Text("Waking server").font(.system(size: 21, weight: .semibold)).foregroundStyle(V1.ink2)
+        }
+        .padding(.horizontal, 20).frame(height: 48)
+        .modifier(WakingGlass())
+    }
+}
+private struct WakingGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(tvOS 26.0, *) { content.glassEffect(.regular.tint(.black.opacity(0.3)), in: .capsule) }
+        else { content.background(.ultraThinMaterial, in: Capsule()) }
+    }
+}

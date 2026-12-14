@@ -484,3 +484,20 @@ struct WatchProviderDetail: Codable, Identifiable, Hashable {
         case displayPriority = "display_priority"
     }
 }
+
+/// Saved with Home's snapshot: the kind, then the film or show as TMDB gave it.
+extension MediaItem: Codable {
+    private enum Keys: String, CodingKey { case kind, movie, show }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        if try c.decode(String.self, forKey: .kind) == "tv" { self = .tvShow(try c.decode(TVShow.self, forKey: .show)) }
+        else { self = .movie(try c.decode(Movie.self, forKey: .movie)) }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .movie(let m): try c.encode("movie", forKey: .kind); try c.encode(m, forKey: .movie)
+        case .tvShow(let s): try c.encode("tv", forKey: .kind); try c.encode(s, forKey: .show)
+        }
+    }
+}

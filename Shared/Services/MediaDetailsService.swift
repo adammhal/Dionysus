@@ -185,25 +185,42 @@ final class TraktDiscover: ObservableObject {
         async let watched = get("/sync/watched/shows?extended=noseasons", as: [Watched].self)
         let (rm, rs, w, ws) = await (recM, recS, wl, watched)
 
-        var recs: [MediaItem] = []
-        for o in (rm ?? []).prefix(12) { if let i = await resolve(movie: o.ids.tmdb) { recs.append(i) } }
-        for o in (rs ?? []).prefix(8) { if let i = await resolve(show: o.ids.tmdb) { recs.append(i) } }
+        // every title resolved at once, kept in order (one at a time it was most of Home's wait)
+        enum Ask: Sendable { case movie(Int?), show(Int?) }
+        func resolveAll(_ asks: [Ask]) async -> [MediaItem] {
+            let found = await withTaskGroup(of: (Int, MediaItem?).self) { g in
+                for (i, a) in asks.enumerated() {
+                    g.addTask {
+                        switch a {
+                        case .movie(let id): return (i, await self.resolve(movie: id))
+                        case .show(let id): return (i, await self.resolve(show: id))
+                        }
+                    }
+                }
+                var r: [Int: MediaItem] = [:]
+                for await (i, m) in g { if let m { r[i] = m } }
+                return r
+            }
+            return asks.indices.compactMap { found[$0] }
+        }
+        async let recsA = resolveAll((rm ?? []).prefix(12).map { .movie($0.ids.tmdb) } + (rs ?? []).prefix(8).map { .show($0.ids.tmdb) })
+        async let listA = resolveAll((w ?? []).prefix(16).compactMap { r in r.movie.map { .movie($0.ids.tmdb) } ?? r.show.map { .show($0.ids.tmdb) } })
+        let recent = Array((ws ?? []).sorted { ($0.last_watched_at ?? "") > ($1.last_watched_at ?? "") }.prefix(8))
+        async let nextA = withTaskGroup(of: (Int, UpNext?).self) { g in
+            for (i, row) in recent.enumerated() {
+                g.addTask {
+                    guard let trakt = row.show.ids.trakt, let p = await self.get("/shows/\(trakt)/progress/watched", as: Progress.self), let ep = p.next_episode,
+                          let show = await self.resolve(show: row.show.ids.tmdb) else { return (i, nil) }
+                    return (i, UpNext(show: show, season: ep.season, number: ep.number, title: ep.title, completed: p.completed, aired: p.aired))
+                }
+            }
+            var r: [Int: UpNext] = [:]
+            for await (i, u) in g { if let u { r[i] = u } }
+            return recent.indices.compactMap { r[$0] }
+        }
+        let (recs, list, next) = await (recsA, listA, nextA)
         recommended = recs
-
-        var list: [MediaItem] = []
-        for row in (w ?? []).prefix(16) {
-            if let m = row.movie, let i = await resolve(movie: m.ids.tmdb) { list.append(i) }
-            else if let s = row.show, let i = await resolve(show: s.ids.tmdb) { list.append(i) }
-        }
         watchlist = list
-
-        var next: [UpNext] = []
-        let recent = (ws ?? []).sorted { ($0.last_watched_at ?? "") > ($1.last_watched_at ?? "") }.prefix(8)
-        for row in recent {
-            guard let trakt = row.show.ids.trakt, let p = await get("/shows/\(trakt)/progress/watched", as: Progress.self), let ep = p.next_episode,
-                  let show = await resolve(show: row.show.ids.tmdb) else { continue }
-            next.append(UpNext(show: show, season: ep.season, number: ep.number, title: ep.title, completed: p.completed, aired: p.aired))
-        }
         upNext = next
     }
 }
