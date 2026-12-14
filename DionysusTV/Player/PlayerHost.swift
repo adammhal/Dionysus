@@ -50,6 +50,7 @@ final class PlaySession: ObservableObject {
     @Published var pipPossible = false
     /// Play/Pause pressed while it was still loading or seeking: applied once it plays.
     var wantsPause = false
+    private var primed = false
     /// The last real position (never the 0 of a torn-down engine).
     private(set) var lastGood = 0.0
     /// The pick the player opened with: marked in the quality list.
@@ -102,7 +103,12 @@ final class PlaySession: ObservableObject {
             self.dots.bufferAhead = max(0, (self.engine.residentRanges.filter { $0.lowerBound <= t + 2 && $0.upperBound > t }.map(\.upperBound).max() ?? t) - t)
             self.sync.update(position: t, duration: self.engine.duration, playing: self.engine.state == .playing)
         }.store(in: &bag)
-        engine.$duration.sink { [weak self] d in if d > 0 { self?.dots.duration = d } }.store(in: &bag)
+        engine.$duration.sink { [weak self] d in
+            guard let self, d > 0 else { return }
+            self.dots.duration = d
+            // the length arrives after "playing": only now can the background fill be laid out (it never was before)
+            if self.phase == .playing, !self.primed { self.primed = true; self.thumbs.prime(duration: d, chapters: self.chapters.map(\.startSeconds), around: self.dots.engineTime) }
+        }.store(in: &bag)
         engine.$state.sink { [weak self] s in
             guard let self else { return }
             if s == .playing, self.phase == .resolving {
@@ -110,6 +116,7 @@ final class PlaySession: ObservableObject {
                 self.dots.ready()
                 Task { await self.applyLanguageRule() }
                 self.startAmbient()
+                if self.engine.duration > 0 { self.primed = true }
                 self.thumbs.prime(duration: self.engine.duration, chapters: self.chapters.map(\.startSeconds), around: self.dots.engineTime)
                 PiPKeeper.shared.prepare(self)
                 self.thumbs.selfTest()
@@ -1161,6 +1168,7 @@ final class ThumbStore {
     /// After the first frame: the chapters at once, then a picture a minute across the whole file.
     func prime(duration: Double, chapters: [Double], around: Double) {
         first(chapters)
+        log("thumbs: prime, length \(Int(duration)) s, \(chapters.count) chapters")
         guard duration > 0 else { return }
         let n = bucket(duration)
         for b in stride(from: bucket(around), through: n, by: 6) { want(b, urgent: false) }
