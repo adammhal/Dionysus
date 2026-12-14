@@ -254,13 +254,15 @@ final class PlayDots {
     private func dot(_ p: inout Path, _ x: Double, _ y: Double, _ r: Double) { p.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
 
     private func drawIntro(_ ctx: inout GraphicsContext) {
-        var paths = [Path](repeating: Path(), count: 8)
+        var paths = [Path](repeating: Path(), count: 8), watched = Path()
         // a cold start: the sphere brightens and swells with the progress
         let swell = 1 + 0.12 * shown, glow = 0.75 + 0.25 * shown
         for d in dots {
             if let land = landAt, t >= land + d.delay {
                 let u = t - land - d.delay, p = landPos(d, t, land)
                 let g = min(1, u / 0.4), q = 4 + min(3, Int(g * 4))
+                // a dot landing in the watched part arrives white: the bar shows where you are from the first frame
+                if d.sx < x(of: playhead) { dot(&watched, p.0, p.1, 2.0 + 0.5 * g); continue }
                 dot(&paths[q], p.0, p.1, 2.0 + 0.6 * (1 - g))
             } else {
                 let p = early(d, t, swell: swell)
@@ -272,6 +274,7 @@ final class PlayDots {
         }
         for q in 0..<4 { ctx.fill(paths[q], with: .color(accent.opacity((0.22 + 0.78 * (Double(q) + 0.5) / 4) * glow))) }
         for q in 4..<8 { let g = (Double(q - 4) + 0.5) / 4; ctx.fill(paths[q], with: .color(accent.opacity(0.6 * (1 - g) + 0.24 * g))) }
+        ctx.fill(watched, with: .color(Accent.lit(accent)))
     }
 
     /// Going home: a spring each, back to the dot it was on the page.
