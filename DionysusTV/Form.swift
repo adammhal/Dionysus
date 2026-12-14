@@ -177,11 +177,13 @@ final class FormState {
         default: return 1
         }
     }
-    enum Part { case logo, meta, keys, overview, ratings, sections }
+    enum Part { case page, logo, meta, keys, overview, ratings, sections }
     func alpha(_ part: Part) -> Double {
+        if part == .page { return pageAlpha }
         switch phase {
         case .opening:
             switch part {
+            case .page: return pageAlpha
             case .logo: return dots.isEmpty ? ramp(p, 0.62, 0.86) : ramp(p, 0.78, 0.96)
             case .meta: return ramp(p, 0.70, 0.84)
             case .keys: return max(0.02, ramp(p, 0.74, 0.88))
@@ -191,6 +193,7 @@ final class FormState {
             }
         case .closing:
             switch part {
+            case .page: return pageAlpha
             case .logo: return 1 - ramp(q, 0.12, 0.26)
             case .meta: return 1 - ramp(q, 0.0, 0.12)
             case .keys: return 1 - ramp(q, 0.05, 0.17)
@@ -388,7 +391,6 @@ struct FormHost: View {
                     .environment(\.fieldsPaused, !top)
                     .opacity(top ? 1 : 0)
                     .disabled(!top || form.phase == .closing)
-                    .modifier(PageFade(top: top))
             }
             if form.animating { FormDots() }
         }
@@ -457,7 +459,10 @@ struct FormDim: ViewModifier {
         content
             // Home's own field stops while a page covers it (it kept drawing 2419 dots under the page)
             .environment(\.fieldsPaused, paused || form.phase == .open)
-            .opacity(form.homeAlpha)
+            // dimmed under a black layer, not by fading the whole of Home as a group (that drew all of Home off
+            // screen every frame of the opening); hidden outright once the page covers it
+            .overlay { if form.homeAlpha < 1 { Color.black.opacity(1 - form.homeAlpha).ignoresSafeArea().allowsHitTesting(false) } }
+            .opacity(form.homeAlpha <= 0.001 ? 0 : 1)
             .disabled(!form.homeLive)
             .onMoveCommand { _ in form.hurry() }
     }

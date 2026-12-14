@@ -285,6 +285,7 @@ struct HomeView: View {
     /// every scroll frame rebuilt all the rows (the lag when flying through them). Only the hero, the row titles and
     /// the field watch it.
     @State private var hf = HomeFocus()
+    @State private var form = FormState.shared
     @State private var scroll = ScrollPosition()
     /// The hero follows the focused Continue Watching card (spec §2.1).
 
@@ -309,8 +310,10 @@ struct HomeView: View {
     private var rows: [HomeRow] {
         model.rows.compactMap { row in
             var r = row
-            r = HomeRow(id: row.id, title: row.title, shape: row.shape, items: row.items.filter(visible),
-                        entries: row.entries.filter { visible($0.item) },
+            // a title with no art at all is left out (a card with only its name reads as broken)
+            let art: (MediaItem) -> Bool = row.shape == .landscape ? { $0.backdropPath != nil || $0.posterPath != nil } : { $0.posterPath != nil }
+            r = HomeRow(id: row.id, title: row.title, shape: row.shape, items: row.items.filter { visible($0) && art($0) },
+                        entries: row.entries.filter { visible($0.item) && art($0.item) },
                         collections: filter == .shows ? [] : row.collections)
             let empty = r.shape == .collection ? r.collections.isEmpty : r.shape == .landscape ? r.entries.isEmpty : r.items.isEmpty
             return empty ? nil : r
@@ -395,6 +398,18 @@ struct HomeView: View {
                 }
             }
             .overlay(alignment: .topLeading) { if let m = menu { holdMenu(m) } }
+            // a closing title gives focus back to the card it came out of (it fell to Continue Watching, and for a
+            // moment nothing had focus and the remote did nothing), unless an arrow has already moved on
+            .onChange(of: form.phase) { _, ph in
+                guard ph == .closing, let fid = form.hiddenFid else { return }
+                Task { @MainActor in
+                    for wait in [16, 90, 250] {
+                        try? await Task.sleep(for: .milliseconds(wait))
+                        guard form.cut == nil, form.phase == .closing || form.phase == .idle else { return }
+                        if focus != fid { focus = fid }
+                    }
+                }
+            }
             // the server is asleep and waking (Railway idles it): a status, never a blank screen
             .overlay(alignment: .topTrailing) {
                 if model.serverWaking { ServerWaking().padding(.top, 50).padding(.trailing, 80).transition(.opacity.combined(with: .offset(y: -12))) }

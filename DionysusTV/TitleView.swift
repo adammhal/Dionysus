@@ -107,13 +107,15 @@ struct TitleView: View {
         if case .cell(let s, _)? = sfocus { at = s } else { at = debugSection }
         // where a section sits comes from the heights alone (760, then each section and a 46 gap): a measured
         // position includes the slide on the TV, fed back into it, and the app froze chasing itself (2026-12-14)
-        guard let s = at, let h = tops[s]?.height else { return 0 }
+        guard let s = at, tops[s] != nil else { return 0 }
         let y = 760 + (0..<s).reduce(CGFloat(0)) { $0 + (tops[$1]?.height ?? 0) + 46 }
-        let r = CGRect(x: 0, y: y, width: 1, height: h)
+        // every section's title lands on the same line (330), its row near the middle: centring rows of different
+        // heights put each title somewhere else, so they seemed to jump (Adam, 2026-12-14)
+        let r = CGRect(x: 0, y: y, width: 1, height: 420)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-noShift") { return 0 }
         #endif
-        return min(0, 540 - r.midY)
+        return min(0, 330 - r.minY)
     }
 
     init(item: MediaItem) { _model = StateObject(wrappedValue: TitleModel(item: item)) }
@@ -136,19 +138,22 @@ struct TitleView: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
-                V1.page.ignoresSafeArea()
+                // Form fades the page's ground (colour, art, dots); its words and keys keep their own fades
+                V1.page.ignoresSafeArea().formPart(.page)
                 // one long page: the art and the title slide up together and the seasons come in under them
-                art(g.size)
+                Group { if built >= 1 { art(g.size) } }
                     .offset(y: inSeasons ? -g.size.height : 0)
                     .animation(slide, value: inSeasons)
                     .opacity(inSections ? 0.2 : 1)
                     .animation(V1.fade, value: inSections)
-                if built >= 1 {
+                    .formPart(.page)
+                if built >= 2 {
                 DotFieldView(stage: stage, art: model.item.backdropPath ?? model.item.posterPath)
                     // stopped, not only hidden, while the sections are up
                     .environment(\.fieldsPaused, fieldsPaused || inSections)
                     .opacity(inSections ? 0 : 1)
                     .animation(V1.fade, value: inSections)
+                    .formPart(.page)
                 }
                 if model.item.isShow {
                     VStack(alignment: .leading, spacing: 0) {
@@ -168,7 +173,7 @@ struct TitleView: View {
                 }
                 // v1.9 item 2: the chips leave with the title text (up 80, fade) for the wheel and the sections
                 let away = inSeasons || inSections
-                if built >= 1 {
+                if built >= 2 {
                 RatingChips(ratings: ratings, mine: mine)
                     .formPart(.ratings)
                     .frame(width: g.size.width - 96, alignment: .trailing)
@@ -208,10 +213,15 @@ struct TitleView: View {
         }
         .animation(V1.fade, value: review?.id)
         .task {
+            // one heavy part per step, never two in the same frame of the flight
             try? await Task.sleep(for: .milliseconds(80))
-            built = 1
-            try? await Task.sleep(for: .milliseconds(280))
-            withAnimation(V1.fade) { built = 2 }
+            built = 1      // the backdrop
+            try? await Task.sleep(for: .milliseconds(170))
+            built = 2      // the field, the ratings and the logo
+            // the sections only once the opening is over: built during it, each one cost the flight a frame
+            try? await Task.sleep(for: .milliseconds(200))
+            while FormState.shared.phase == .opening { try? await Task.sleep(for: .milliseconds(50)) }
+            withAnimation(V1.fade) { built = 3 }
         }
         .task {
             // v1.7: the title's accent is its logo's colour, resolved before it is drawn (no colour change on screen)
@@ -221,9 +231,11 @@ struct TitleView: View {
         .task {
             let i = await TitleInfoService.shared.info(for: model.item)
             // the sections' pictures fetched and decoded before they are reached, so going down never waits on them
-            ArtMemo.warm(i.videos.compactMap { URL(string: "https://i.ytimg.com/vi/\($0.id)/hqdefault.jpg") }
-                         + i.people.prefix(12).compactMap { tmdbURL($0.profilePath, "w185") }
-                         + ((i.collection?.films ?? []) + i.more).prefix(16).compactMap { tmdbURL($0.posterPath, "w500") })
+            let vids: [URL] = i.videos.compactMap { URL(string: "https://i.ytimg.com/vi/\($0.id)/hqdefault.jpg") }
+            let faces: [URL] = i.people.prefix(12).compactMap { tmdbURL($0.profilePath, "w185") }
+            let films: [MediaItem] = (i.collection?.films ?? []) + i.more
+            let posters: [URL] = films.prefix(16).compactMap { tmdbURL($0.posterPath, "w500") }
+            ArtMemo.warm(vids + faces + posters)
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-formDemo") { log("mark: info lands") }
             #endif
@@ -348,7 +360,9 @@ struct TitleView: View {
     /// three lines of overview. Nothing in it moves when the data arrives.
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TitleMark(item: model.item, maxWidth: 560, maxHeight: 180)
+            ZStack(alignment: .bottomLeading) {
+                if built >= 2 { TitleMark(item: model.item, maxWidth: 560, maxHeight: 180) }
+            }
                 .frame(width: 560, height: 180, alignment: .bottomLeading)
                 .formPart(.logo)
             HStack(spacing: 18) {
@@ -393,7 +407,7 @@ struct TitleView: View {
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 0) {
                 header.frame(width: size.width, height: 760, alignment: .topLeading)
-                TitleSections(item: model.item, info: built >= 2 ? info : nil, tint: tint, focus: $sfocus, stage: stage,
+                TitleSections(item: model.item, info: built >= 3 ? info : nil, tint: tint, focus: $sfocus, stage: stage,
                               openTitle: { router.openDetail = $0 }, playVideo: { video = $0 }, openReview: { review = $0 },
                               onTop: { n, r in
                                   // heights only: they do not move with the page
@@ -406,12 +420,7 @@ struct TitleView: View {
             .animation(.smooth(duration: 0.5), value: pageShift)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             // just the small logo at the top, no band under it (Adam, 2026-12-14)
-            TitleMark(item: model.item, maxWidth: 320, maxHeight: 64)
-                .frame(width: 320, height: 64, alignment: .leading)
-                .offset(x: 120, y: 58)
-                .opacity(inSections ? 1 : 0)
-                .animation(V1.fade, value: inSections)
-                .allowsHitTesting(false)
+            // no sticky logo over the sections (Adam, 2026-12-14: we know what we are on)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()

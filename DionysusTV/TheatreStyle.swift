@@ -38,10 +38,12 @@ enum ArtMemo {
                 if Task.isCancelled { return nil }
                 if let (d, resp) = try? await URLSession.shared.data(from: u), (resp as? HTTPURLResponse)?.statusCode == 200 { data = d; break }
             }
-            if let data { try? data.write(to: f) }
+            if let data { try? data.write(to: f, options: .atomic) }
         }
         guard let data else { return nil }
         let ui = await Task.detached(priority: .utility) { UIImage(data: data)?.preparingForDisplay() }.value
+        // a broken file on disk (a write cut short) would fail forever: drop it so the next ask fetches it again
+        if ui == nil { try? FileManager.default.removeItem(at: f) }
         if let ui { cache.setObject(ui, forKey: url as NSURL, cost: Int(ui.size.width * ui.size.height * ui.scale * ui.scale * 4)) }
         return ui
     }
@@ -80,7 +82,13 @@ struct Art: View {
         }
         .task(id: near ? url : nil) {
             guard near, let url, ArtMemo.cache.object(forKey: url as NSURL) == nil else { return }
-            if let ui = await ArtMemo.load(url) { withAnimation(.easeOut(duration: 0.3)) { image = ui; shown = url } }
+            // a picture must always arrive: while it is on screen it keeps asking, a little slower each time
+            // (Avengers: Doomsday's poster failed once and never came back, 2026-12-14)
+            for wait in [0, 1.5, 3, 6, 10, 20] {
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled else { return }
+                if let ui = await ArtMemo.load(url) { withAnimation(.easeOut(duration: 0.3)) { image = ui; shown = url }; return }
+            }
             return
             // a picture must always arrive (Home Alone's never did: one failed request, never asked again): three
             // tries, the last at a smaller size
