@@ -1825,10 +1825,10 @@ private struct EpisodesPane: View {
 private struct PanelGlass: ViewModifier {
     #if DEBUG
     /// -sheetGlass glass|material|dark, to measure what the surface costs
-    static let mode: String = { let a = ProcessInfo.processInfo.arguments; return a.firstIndex(of: "-sheetGlass").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } ?? "material" }()
+    static let mode: String = { let a = ProcessInfo.processInfo.arguments; return a.firstIndex(of: "-sheetGlass").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } ?? "glass" }()
     #else
-    /// Adam, 2026-12-14: the material run "was perfect"
-    static let mode = "material"
+    /// Adam, 2026-12-14: Liquid Glass, now at 57-59 fps with the page under the player hidden
+    static let mode = "glass"
     #endif
     func body(content: Content) -> some View {
         if Self.mode == "dark" {
