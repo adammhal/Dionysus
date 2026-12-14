@@ -29,7 +29,7 @@ final class TitleModel: ObservableObject {
     init(item: MediaItem) { self.item = item }
 
     func load() async {
-        guard case .tvShow = item, let d = try? await APIService.shared.fetchTVShowDetails(id: item.id) else { return }
+        guard seasons.isEmpty, case .tvShow = item, let d = try? await APIService.shared.fetchTVShowDetails(id: item.id) else { return }
         seasons = d.seasons.filter { $0.seasonNumber > 0 }
         // every season up front, so a peek never shows an empty row
         await withTaskGroup(of: Void.self) { g in for s in seasons { g.addTask { await self.episodes(for: s.seasonNumber) } } }
@@ -96,6 +96,7 @@ struct TitleView: View {
     @State private var review: TitleInfo.Review?
     @State private var artTint = Theme.lamp
     @Environment(\.formBack) private var formBack
+    @Environment(\.formTop) private var formTop
     @State private var ratings = Ratings()
     @State private var mine: Int?
     /// The focused section sits in the middle of the screen (Adam, 2026-12-14: whatever you are on is centred).
@@ -238,8 +239,10 @@ struct TitleView: View {
             #endif
             ratings = r
         }
-        .task {
+        .task(id: formTop) {
             await model.load()
+            // a page built ahead (Form's preload) does not ask the server for sources until it is really opened
+            guard formTop || formBack == nil else { return }
             await checkRelease()
             await planSource()
             #if DEBUG
@@ -268,7 +271,23 @@ struct TitleView: View {
                 // -episode: then hold it, to see the detail
                 if a.contains("-episode") {
                     try? await Task.sleep(for: .milliseconds(1500))
+                    let measure = a.contains("-episodeCycle")
+                    if measure { Hitch.shared.start(); Hitch.shared.label = "wheel idle"; try? await Task.sleep(for: .seconds(2)) }
+                    if measure { Hitch.shared.label = "episode open" }
                     openEpisode(season: sn, index: ep)
+                    if measure {
+                        try? await Task.sleep(for: .seconds(1.2)); Hitch.shared.label = "episode idle"
+                        try? await Task.sleep(for: .seconds(2)); Hitch.shared.label = "episode close"
+                        closeEpisode()
+                        try? await Task.sleep(for: .seconds(1.2)); Hitch.shared.label = "wheel after"
+                        for i in [ep + 1, ep + 2, ep + 1, ep] { focus = .card(season: sn, episode: i); try? await Task.sleep(for: .milliseconds(500)) }
+                        Hitch.shared.label = "open again"
+                        openEpisode(season: sn, index: ep)
+                        try? await Task.sleep(for: .seconds(1.5)); Hitch.shared.label = "close again"
+                        closeEpisode()
+                        try? await Task.sleep(for: .seconds(1.2))
+                        Hitch.shared.flush(); log("hitch: done")
+                    }
                 }
             }
             #endif

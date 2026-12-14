@@ -1857,7 +1857,8 @@ private enum PaneSlide {
 @MainActor
 final class Hitch: NSObject {
     static let shared = Hitch()
-    var label = "" { didSet { if oldValue != label { flush() } } }
+    // the stats printed belong to the stage that just ended, so they carry its name (they carried the next one's)
+    var label = "" { didSet { if oldValue != label { flush(oldValue) } } }
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
     private var frames = 0, slow = 0, worst = 0.0, sum = 0.0
@@ -1871,9 +1872,9 @@ final class Hitch: NSObject {
         let dt = (l.timestamp - last) * 1000
         frames += 1; sum += dt; worst = max(worst, dt); if dt > 20 { slow += 1 }
     }
-    func flush() {
+    func flush(_ name: String? = nil) {
         guard frames > 0 else { return }
-        log("hitch: \(label) frames \(frames) fps \(Int(Double(frames) * 1000 / max(1, sum))) slow \(slow) worst \(Int(worst))ms")
+        log("hitch: \(name ?? label) frames \(frames) fps \(Int(Double(frames) * 1000 / max(1, sum))) slow \(slow) worst \(Int(worst))ms")
         frames = 0; slow = 0; worst = 0; sum = 0
     }
 }

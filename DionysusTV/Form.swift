@@ -18,6 +18,13 @@ final class FormState {
     enum Phase { case idle, opening, open, closing }
 
     private(set) var stack: [Entry] = []
+    /// The page for the card focus rests on, built ahead and kept hidden, so Enter only shows it (building it in
+    /// the frame of the press was the one stall left in Form, 2026-12-14).
+    private(set) var preloaded: Entry?
+    func preload(_ item: MediaItem) {
+        guard phase == .idle, preloaded?.item.key != item.key else { return }
+        preloaded = Entry(item: item)
+    }
     private(set) var phase: Phase = .idle
     /// Open progress, 0 to 1 (spec p). Closing runs its own q, 0 to 1.
     private(set) var p: Double = 1
@@ -63,7 +70,9 @@ final class FormState {
         let card = lastCard
         logoRect = nil
         hiddenFid = card?.fid
-        stack = [Entry(item: item)]
+        // the page built ahead becomes the open one: the same view, so nothing is built now
+        if let pre = preloaded, pre.item.key == item.key { stack = [pre] } else { stack = [Entry(item: item)] }
+        preloaded = nil
         dots = []
         p = 0; dir = 1; speed = 1
         phase = .opening
@@ -402,7 +411,7 @@ struct FormHost: View {
     @State private var form = FormState.shared
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(form.stack) { e in
+            ForEach(form.stack + (form.preloaded.map { [$0] } ?? [])) { e in
                 let top = e.id == form.stack.last?.id
                 TitleView(item: e.item)
                     .environment(\.formTop, top)
@@ -457,18 +466,14 @@ extension EnvironmentValues {
     var formBack: (() -> Void)? { get { self[FormBackKey.self] } set { self[FormBackKey.self] = newValue } }
 }
 
-/// A part of the title page: fades on the Form timeline while it is the page being opened or closed.
+/// A part of the title page: fades on the Form timeline while it is the page being opened or closed. One structure
+/// whether or not it is the top page: switching between two (the page built ahead becoming the open one) rebuilt
+/// every part of the page in that frame (174 ms, 2026-12-14).
 struct FormPart: ViewModifier {
     let part: FormState.Part
     @Environment(\.formTop) private var top
-    func body(content: Content) -> some View {
-        if top { content.modifier(Live(part: part)) } else { content }
-    }
-    private struct Live: ViewModifier {
-        let part: FormState.Part
-        @State private var form = FormState.shared
-        func body(content: Content) -> some View { content.opacity(form.alpha(part)) }
-    }
+    @State private var form = FormState.shared
+    func body(content: Content) -> some View { content.opacity(top ? form.alpha(part) : 1) }
 }
 extension View { func formPart(_ p: FormState.Part) -> some View { modifier(FormPart(part: p)) } }
 

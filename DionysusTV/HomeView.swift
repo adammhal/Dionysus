@@ -676,18 +676,20 @@ private struct HomeShelf: View, Equatable {
                     case .landscape:
                         ForEach(row.entries) { e in
                             Button { if !hold.held { open(e) } } label: { LandscapeCard(entry: e, isNew: row.id == "new") }
-                                .buttonStyle(HomeCard(radius: 16, fid: Self.fid(copy, row.id, e.id), hold: hold, onHold: { onHold(e.item, $0, e) }, onFocus: { if $0 { onFocusEntry(e) } }))
+                                .buttonStyle(HomeCard(radius: 16, fid: Self.fid(copy, row.id, e.id), onFocus: { if $0 { onFocusEntry(e) } }))
                                 .focused(focus, equals: Self.fid(copy, row.id, e.id))
+                                .contextMenu { TitleMenu(item: e.item, entry: e) }
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     case .top10:
                         ForEach(Array(row.items.enumerated()), id: \.element.key) { i, item in
                             let lead = NumeralOutline.width("\(i + 1)", size: 200) - 34
                             Button { if !hold.held { router.openDetail = item } } label: { TopTenCard(rank: i + 1, item: item) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key), hold: hold, onHold: { onHold(item, $0, nil) },
+                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key),
                                                       onFocus: { if $0 { onFocusRow(); onFocusItem(item) } },
                                                       formArt: { CGRect(x: $0.minX + lead, y: $0.minY, width: 220, height: 330) }))
                                 .focused(focus, equals: Self.fid(copy, row.id, item.key))
+                                .contextMenu { TitleMenu(item: item) }
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     case .collection:
@@ -695,14 +697,16 @@ private struct HomeShelf: View, Equatable {
                             Button { if let f = c.films.first { router.openDetail = f } } label: { CascadeCard(collection: c) }
                                 .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, String(c.id)), onFocus: { if $0 { onFocusRow(); if let f = c.films.first { onFocusItem(f) } } }))
                                 .focused(focus, equals: Self.fid(copy, row.id, String(c.id)))
+                                .contextMenu { if let f = c.films.first { TitleMenu(item: f) } }
                         }
                     case .portrait:
                         ForEach(row.items, id: \.key) { item in
                             Button { if !hold.held { router.openDetail = item } } label: { PortraitCard(item: item) }
-                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key), hold: hold, onHold: { onHold(item, $0, nil) },
+                                .buttonStyle(HomeCard(radius: 16, scales: false, fid: Self.fid(copy, row.id, item.key),
                                                       onFocus: { if $0 { onFocusRow(); onFocusItem(item) } },
                                                       formArt: { CGRect(x: $0.minX, y: $0.minY, width: 220, height: 330) }))
                                 .focused(focus, equals: Self.fid(copy, row.id, item.key))
+                                .contextMenu { TitleMenu(item: item) }
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     }
@@ -975,22 +979,40 @@ private struct MenuRow: ButtonStyle {
     }
 }
 
-/// The system context menu, still used by other screens.
+/// The system context menu (Adam, 2026-12-14: hold on a card gives Apple's own menu, not a drawn one).
 struct TitleMenu: View {
     let item: MediaItem
+    var entry: ContinueEntry? = nil
     @EnvironmentObject private var router: TVRouter
-    @State private var hasTrailer = false
+    @ObservedObject private var discover = TraktDiscover.shared
 
     var body: some View {
-        Button { router.openDetail = item } label: { Label("Details", systemImage: "info.circle") }
-        if hasTrailer {
-            Button { router.trailer = item } label: { Label("Trailer", systemImage: "play.rectangle") }
+        if let e = entry {
+            Button { router.play(PlayRequest(item: item, season: e.season, episode: e.episode), from: nil) } label: {
+                Label(e.isEpisode ? "Resume \(e.episodeLine ?? "")" : "Resume", systemImage: "play.fill")
+            }
+        } else {
+            Button { router.play(PlayRequest(item: item, season: item.isShow ? 1 : nil, episode: item.isShow ? 1 : nil), from: nil) } label: {
+                Label("Play", systemImage: "play.fill")
+            }
         }
-        Button(role: .destructive) { HiddenTitles.shared.hide(item) } label: { Label("Hide", systemImage: "eye.slash") }
-        .task { hasTrailer = await TrailerService.key(for: item) != nil }
+        Button { router.openDetail = item } label: { Label("Details", systemImage: "info.circle") }
+        Button { router.trailer = item } label: { Label("Trailer", systemImage: "film") }
+        if !item.isShow {
+            let seen = TraktService.shared.watchedMovieIDs.contains(item.id)
+            Button { Task { await TraktDiscover.shared.toggleWatched(item) } } label: {
+                Label(seen ? "Mark as Unwatched" : "Mark as Watched", systemImage: seen ? "eye.slash" : "checkmark.circle")
+            }
+        }
+        let listed = discover.inWatchlist(item)
+        Button { Task { await TraktDiscover.shared.toggleWatchlist(item) } } label: {
+            Label(listed ? "Remove from Watchlist" : "Add to Watchlist", systemImage: listed ? "minus.circle" : "plus.circle")
+        }
+        Button(role: .destructive) { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { HiddenTitles.shared.hide(item) } } label: {
+            Label("Hide", systemImage: "eye.slash")
+        }
     }
 }
-
 
 /// A numeral's outline, from the font's own glyph paths (SwiftUI text has no stroke). The glyphs' contours overlap
 /// inside (a mark showed in the 2), so the path is merged into one shape first.
