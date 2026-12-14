@@ -109,34 +109,39 @@ final class PlaySession: ObservableObject {
             if dots.duration == 0, let len = sync.savedLength ?? (request.startAt != nil && engineLength > 0 ? engineLength : nil) { dots.duration = len }
             gating = true
             try await engine.load(url: url, startPosition: at)
-            // in only when it really plays: behind the ring it runs muted and unseen until it has played smoothly for
-            // a moment, so it never lands into a second wait (Adam, 2026-12-13). A paused stream does not fill at all
-            // (measured: 0 s buffered after 3.5 s), so waiting while paused could not work. Up to 12 s.
-            let vol = engine.volume
-            engine.volume = 0
-            engine.play()
-            dots.progress = 0.88
-            let t0 = Date(), from = dots.engineTime
-            var smooth: Date?
-            thumbs.hold = true
-            defer { thumbs.hold = false }
-            while Date().timeIntervalSince(t0) < 25 {
-                let ran = dots.engineTime - from
-                dots.progress = 0.88 + 0.12 * min(1, max(0, ran) / 1.5)
-                if engine.state == .playing, !engine.isBuffering, ran > 0.3 { smooth = smooth ?? Date() } else { smooth = nil }
-                if let s = smooth, Date().timeIntervalSince(s) > 1.0, ran >= 1.5 { break }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            log("ready: ran \(String(format: "%.1f", dots.engineTime - from)) s smoothly, \(String(format: "%.1f", dots.bufferAhead)) s ahead, after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
-            if request.startPaused || wantsPause { wantsPause = false; engine.pause() }
-            engine.volume = vol
-            dots.progress = 1
-            gating = false
+            await preroll(paused: request.startPaused)
             streamFacts()
             began()
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    /// In only when it really plays: behind the ring it runs muted and unseen until it has played smoothly for a
+    /// moment, so it never lands into a second wait (Adam, 2026-12-13). A paused stream does not fill at all
+    /// (measured: 0 s buffered after 3.5 s), so waiting while paused could not work. Up to 25 s.
+    func preroll(paused: Bool) async {
+        gating = true
+        let vol = engine.volume
+        engine.volume = 0
+        engine.play()
+        dots.progress = 0.88
+        let t0 = Date(), from = dots.engineTime
+        var smooth: Date?
+        thumbs.hold = true
+        defer { thumbs.hold = false }
+        while Date().timeIntervalSince(t0) < 25 {
+            let ran = dots.engineTime - from
+            dots.progress = 0.88 + 0.12 * min(1, max(0, ran) / 1.5)
+            if engine.state == .playing, !engine.isBuffering, ran > 0.3 { smooth = smooth ?? Date() } else { smooth = nil }
+            if let s = smooth, Date().timeIntervalSince(s) > 1.0, ran >= 1.5 { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        log("ready: ran \(String(format: "%.1f", dots.engineTime - from)) s smoothly, \(String(format: "%.1f", dots.bufferAhead)) s ahead, after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
+        if paused || wantsPause { wantsPause = false; engine.pause() }
+        engine.volume = vol
+        dots.progress = 1
+        gating = false
     }
 
     /// The picture is up and it can play: the dots land, and everything that waits on playback starts.
@@ -287,27 +292,35 @@ final class PlaySession: ObservableObject {
     func switchTo(_ alt: PlayResolve.Candidate) async {
         guard let r = resolved, alt.magnet != r.chosen.magnet, let from = URL(string: r.stream.download) else { return }
         let t0 = Date()
-        guard let s = try? await PlayResolve.open(alt, match: r.match), let url = URL(string: s.download) else { log("quality: could not open"); return }
+        // the bar becomes the loading ring at once (as for another episode), and lands again when the new copy plays
+        let at = dots.engineTime, length = dots.duration, wasPlaying = engine.state == .playing
+        engine.pause()
+        dots.regather()
+        dots.duration = length; dots.progress = 0.1
+        phase = .resolving
+        guard let s = try? await PlayResolve.open(alt, match: r.match), let url = URL(string: s.download) else {
+            log("quality: could not open"); dots.progress = 1; await preroll(paused: !wasPlaying); began(); return
+        }
+        dots.progress = 0.4
         let pair = r.chosen.magnet + ">" + alt.magnet
         var offset = Self.offsets[pair]
-        if offset == nil, let o = await Self.align(from: from, to: url, at: dots.engineTime, lang: lang.language) {
+        if offset == nil, let o = await Self.align(from: from, to: url, at: at, lang: lang.language) {
             offset = o; Self.offsets[pair] = o; Self.offsets[alt.magnet + ">" + r.chosen.magnet] = -o
         }
-        let target = max(0, dots.engineTime + (offset ?? 0))
-        let wasPlaying = engine.state == .playing
+        let target = max(0, at + (offset ?? 0))
         log("quality: offset \(offset.map { String(format: "%+.2f", $0) } ?? "none") s, measured in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, opening at \(Int(target)) s")
-        seekingTo = target
-        defer { seekingTo = nil }
+        dots.progress = 0.7
         resolved = PlayResolve.Resolved(stream: s, chosen: alt, match: r.match, candidates: r.candidates)
-        try? await engine.load(url: url, startPosition: target)
-        if wasPlaying { engine.play() }
-        for _ in 0..<40 where engine.state != .playing && engine.state != .paused { try? await Task.sleep(for: .milliseconds(100)) }
-        if abs(engine.clock.currentTime - target) > 1.5 { await engine.seek(to: target, exact: true) }
-        dots.engineTime = target; dots.playhead = target
-        thumbs.reset()
+        // each copy keeps its own pictures (its moments sit a little apart)
+        let btih = alt.magnet.range(of: #"btih:([A-Za-z0-9]{8})"#, options: .regularExpression).map { String(alt.magnet[$0].dropFirst(5)) } ?? "alt"
+        thumbs.reset(); thumbs.open(request.item.key + "-" + String(request.season ?? 0) + "-" + String(request.episode ?? 0) + "-" + btih)
         thumbs.streamURL = url
-        thumbs.prime(duration: engine.duration, chapters: chapters.map(\.startSeconds), around: target)
+        dots.engineTime = target; dots.playhead = target
+        try? await engine.load(url: url, startPosition: target)
+        if abs(engine.clock.currentTime - target) > 1.5 { await engine.seek(to: target, exact: true) }
+        await preroll(paused: !wasPlaying)
         streamFacts()
+        began()
         log("quality: switched in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, now at \(Int(engine.clock.currentTime)) s")
     }
 
@@ -1196,7 +1209,10 @@ struct PlayerHost: View {
                     HStack(spacing: 10) {
                         ForEach(Array(session.qualities.enumerated()), id: \.element.magnet) { i, c in
                             Button {
-                                withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { choosingQuality = false }
+                                // the panel goes and the bar becomes the loading ring (focus no longer falls back to Info)
+                                guard c.magnet != session.currentMagnet else { withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { choosingQuality = false }; return }
+                                choosingQuality = false
+                                closeSheet()
                                 Task { await session.switchTo(c) }
                             } label: {
                                 HStack(spacing: 10) {
