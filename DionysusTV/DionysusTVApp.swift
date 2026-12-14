@@ -30,6 +30,8 @@ struct SourcesRequest: Hashable {
 /// Holds cross-tab navigation: deep links and the DEBUG launch flags used for screenshots.
 @MainActor
 final class TVRouter: ObservableObject {
+    /// Bumped to rebuild the player in place.
+    @Published var playEpoch = 0
     @Published var tab: TVTab = .home
     @Published var openDetail: MediaItem?
     @Published var openSources: SourcesRequest?
@@ -173,8 +175,13 @@ struct TVRootView: View {
                 router.playStage?.handOff(false)
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { router.play = nil }
+            }, rebuild: { q in
+                // a fresh player in place of the old one (new identity: new session, new focus)
+                router.playOrigin = []
+                router.playEpoch += 1
+                router.play = q
             })
-            .id(p.id)
+            .id("\(p.id)-\(router.playEpoch)")
             .zIndex(1)
         }
         }

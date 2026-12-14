@@ -12,6 +12,8 @@ struct PlayRequest: Identifiable, Hashable {
     let episode: Int?
     /// A source chosen on the title page: it plays first, ahead of the recommended pick.
     var source: String? = nil
+    /// Where to start, when the player is rebuilt on return (the server's position otherwise).
+    var startAt: Double? = nil
 }
 
 /// One playback: resolve, the engine, the language rule, sync. Publishes only what changes rarely (tracks, the
@@ -85,7 +87,10 @@ final class PlaySession: ObservableObject {
             lang = await facts
             guard let url = URL(string: r.stream.download) else { throw PlayError.noSources }
             thumbs.streamURL = url
-            try await engine.load(url: url, startPosition: await resume)
+            let saved = await resume
+            let at = request.startAt ?? saved
+            if let at, at > 0 { dots.engineTime = at; dots.playhead = at }
+            try await engine.load(url: url, startPosition: at)
             engine.play()
             dots.progress = 1
             streamFacts()
@@ -105,7 +110,9 @@ final class PlaySession: ObservableObject {
         }.store(in: &bag)
         engine.$duration.sink { [weak self] d in
             guard let self, d > 0 else { return }
+            let first = self.dots.duration == 0
             self.dots.duration = d
+            if first, self.dots.playhead > 1 { self.dots.fillIn() }
             // the length arrives after "playing": only now can the background fill be laid out (it never was before)
             if self.phase == .playing, !self.primed { self.primed = true; self.thumbs.prime(duration: d, chapters: self.chapters.map(\.startSeconds), around: self.dots.engineTime) }
         }.store(in: &bag)
@@ -298,18 +305,27 @@ final class PlaySession: ObservableObject {
     func leftApp() {
         guard phase == .playing else { return }
         away = (lastGood, engine.state == .playing || dots.playAfterSeek || !wantsPause && engine.state != .paused, Date())
+        sync.update(position: lastGood, duration: engine.duration, playing: false, force: true)
         log("left app at \(Int(dots.engineTime)) s, state \(engine.state)")
     }
-    func recover() async {
-        guard phase == .playing, let r = resolved, let a = away else { return }
+    /// Back in the app. After a short trip it carries on; after a long one the player is rebuilt fresh at the saved
+    /// spot (the engine still said "paused" after five minutes away, but its connection and focus were gone).
+    enum Return { case fine, rebuild(PlayRequest) }
+    func recover() async -> Return {
+        guard phase == .playing, let r = resolved, let a = away else { return .fine }
         away = nil
         let gone = Date().timeIntervalSince(a.since)
         log("back after \(Int(gone)) s, state \(engine.state), error \(String(describing: engine.errorInfo))")
+        if gone > 45 {
+            var q = request; q.startAt = a.at; q.source = r.chosen.magnet
+            log("rebuilding the player at \(Int(a.at)) s")
+            return .rebuild(q)
+        }
         // a short trip with the pipeline intact: just carry on as it was
         // the pipeline is still there and where it was: carry on as it was
         if engine.state == .playing || engine.state == .paused, engine.errorInfo == nil, abs(dots.engineTime - a.at) < 5 {
             if a.playing { engine.play() }
-            return
+            return .fine
         }
         let at = a.at
         waiting = true
@@ -324,6 +340,7 @@ final class PlaySession: ObservableObject {
         }
         if a.playing { engine.play() } else { engine.pause() }
         log("reloaded at \(Int(at)) s, state \(engine.state)")
+        return .fine
     }
 
     func stop() {
@@ -485,10 +502,13 @@ struct PlayerHost: View {
     @State private var backdrop = 0.0
 
     let close: () -> Void
+    /// Replaces this player with a fresh one for the request (a long time away).
+    var rebuild: (PlayRequest) -> Void = { _ in }
     @EnvironmentObject private var router: TVRouter
     @Environment(\.scenePhase) private var phase
 
-    init(request: PlayRequest, origin: [CGPoint] = [], close: @escaping () -> Void) {
+    init(request: PlayRequest, origin: [CGPoint] = [], close: @escaping () -> Void, rebuild: @escaping (PlayRequest) -> Void = { _ in }) {
+        self.rebuild = rebuild
         // back from Picture in Picture: the same session, still playing
         let held = PiPKeeper.shared.take(request)
         let s = held ?? PlaySession(request, origin: origin)
@@ -523,7 +543,7 @@ struct PlayerHost: View {
         .onChange(of: phase) { _, p in
             switch p {
             case .background: session.leftApp()
-            case .active: Task { await session.recover() }
+            case .active: Task { if case .rebuild(let q) = await session.recover() { session.stop(); rebuild(q) } }
             default: break
             }
         }
@@ -586,11 +606,16 @@ struct PlayerHost: View {
                     if dots.scrubPos != nil { cancelScrub(); poke(); return true }
                     leave(); return true
                 },
-                onDown: { if dots.landed { openSheet() } },
+                onDown: {
+                    guard dots.landed else { return }
+                    if dots.scrubPos != nil { cancelScrub() }
+                    openSheet()
+                },
                 onFocus: { f in
+                    let barHasFocusBefore = barHasFocus
                     barHasFocus = f
                     // a menu just closed and focus fell to the bar first: straight back to the key it came from
-                    if f, let k = menuFrom, Date().timeIntervalSince(menuAt) < 30, controlsShown { menuFrom = nil; keyFocus = k }
+                    if f, let k = menuFrom, Date().timeIntervalSince(menuAt) < 30, controlsShown, !barHasFocusBefore { menuFrom = nil; keyFocus = k }
                     else if f { menuFrom = nil }
                 })
                 .frame(width: PW, height: 190)
@@ -601,6 +626,7 @@ struct PlayerHost: View {
             Color.clear.frame(width: 0, height: 0).onChange(of: keyFocus) { old, f in
                 dots.barFocused = f == nil
                 if f == nil, old != nil { menuFrom = old; menuAt = Date() }
+                if f != nil { menuFrom = nil }
             }
             if session.waiting && session.phase == .playing { WaitRing(colour: dots.accent).frame(width: PW, height: PH) }
             if case .failed = session.phase { failed }

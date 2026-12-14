@@ -88,7 +88,8 @@ final class SurfaceView: UIView, UIGestureRecognizerDelegate {
     }
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard let p = g as? UIPanGestureRecognizer else { return true }
-        let v = p.velocity(in: self); return abs(v.x) > abs(v.y)
+        // a tap must not start a scrub: only a real horizontal swipe does
+        let v = p.velocity(in: self); return abs(v.x) > abs(v.y) && abs(v.x) > 160
     }
     @objc private func onPan(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: self)

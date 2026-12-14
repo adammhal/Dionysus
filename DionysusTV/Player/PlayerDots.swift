@@ -37,7 +37,8 @@ final class PlayDots {
     private(set) var dots: [Dot] = []
 
     // the media
-    var duration = 2850.0
+    /// 0 until the engine knows it: a guessed length put a 32-minute resume two thirds along, then it jumped back.
+    var duration = 0.0
     /// The engine's time, written as it ticks.
     var engineTime = 0.0
     var playhead = 0.0
@@ -71,7 +72,9 @@ final class PlayDots {
     /// The words on the scrubber fade with the dots, frame by frame (no pop).
     private(set) var uiAlpha = 0.0
     var lastInput = Date.distantPast, lastScrub = Date.distantPast, lastMove = Date.distantPast, moveRun = 0
-    var glideFrom: Double?, glideT = 0.0
+    var glideFrom: Double?, glideT = 0.0, glideLen = 0.55
+    /// The length just arrived: the watched dots fill from the start up to where it resumes.
+    func fillIn() { glideFrom = 0; glideT = 0; glideLen = 1.3 }
     var bump = 4.0, crest = -1.0, crestV = 0.0
     var liftTarget = 300.0, sheetOpen = false, chaptersTab = false, focusChapter: Int?, lift = 0.0
     /// Set by the view when the user confirms a scrub; the view seeks the engine.
@@ -178,7 +181,7 @@ final class PlayDots {
         return (sphereCX + sphereR * swell * x1, sphereCY + sphereR * swell * y2, z2)
     }
 
-    func x(of seconds: Double) -> Double { slotX0 + seconds / max(1, duration) * Double(slotCount - 1) * slotStep }
+    func x(of seconds: Double) -> Double { duration > 0 ? slotX0 + seconds / duration * Double(slotCount - 1) * slotStep : slotX0 }
 
     func lift(_ x: Double, playhead: Double, height: Double = 13) -> Double {
         let dx = abs(x - self.x(of: playhead)), range = 30 + 40 * height / liftHeight
@@ -201,7 +204,7 @@ final class PlayDots {
         uiAlpha += ((controlsOn || scrubPos != nil || sheetOpen ? 1 : 0) - uiAlpha) * min(1, dt * 5)
         if scrubPos == nil && glideFrom == nil { playhead = engineTime }
         if runLevel > 0, let p = scrubPos { scrubPos = min(duration, max(0, p + Double(runDir) * [0, 15, 45, 120][runLevel] * dt)); lastScrub = date }
-        if glideFrom != nil { glideT += dt; if glideT >= 0.55 { glideFrom = nil } }
+        if glideFrom != nil { glideT += dt; if glideT >= glideLen { glideFrom = nil; glideLen = 0.55 } }
         lift += ((sheetOpen ? liftTarget : 0) - lift) * min(1, dt * 9)
         let crestTarget = focusChapter.flatMap { chapterTimes[safe: $0] } ?? scrubPos ?? shownHead
         if crest < 0 || scrubPos != nil && focusChapter == nil { crest = crestTarget }
@@ -216,7 +219,7 @@ final class PlayDots {
     }
     var shownHead: Double {
         guard let f = glideFrom else { return playhead }
-        let k = min(1, glideT / 0.55), e = 1 - pow(1 - k, 3)
+        let k = min(1, glideT / glideLen), e = 1 - pow(1 - k, 3)
         return f + (playhead - f) * e
     }
     func cancelScrub() { scrubPos = nil; runLevel = 0 }
