@@ -88,11 +88,23 @@ final class PlayDots {
     /// (a page without a field) they gather from a scatter across the screen.
     init(origin: [CGPoint] = []) {
         let n = 420, golden = Double.pi * (3 - sqrt(5.0))
-        let pool = origin.filter { $0.x > -20 && $0.x < PW + 20 && $0.y > -20 && $0.y < PH + 20 }.shuffled()
+        // from all over the screen (Adam, 2026-12-13): the page's dots taken evenly across a 21 x 12 grid, so the
+        // ring gathers from every corner, not mostly from the middle
+        let onScreen = origin.filter { $0.x > -20 && $0.x < PW + 20 && $0.y > -20 && $0.y < PH + 20 }
+        var cells: [Int: [CGPoint]] = [:]
+        for o in onScreen.shuffled() { cells[Int(max(0, min(20, o.x / PW * 21))) + 21 * Int(max(0, min(11, o.y / PH * 12))), default: []].append(o) }
+        var pool: [CGPoint] = [], keys = Array(cells.keys).shuffled()
+        while pool.count < n, !keys.isEmpty {
+            keys = keys.filter { k in
+                guard var c = cells[k], !c.isEmpty else { return false }
+                pool.append(c.removeLast()); cells[k] = c; return true
+            }
+        }
         dots = (0..<n).map { i in
             let y = 1 - (2 * Double(i) + 1) / Double(n), r = sqrt(max(0, 1 - y * y)), phi = Double(i) * golden
-            var d = Dot(ux: cos(phi) * r, uy: y, uz: sin(phi) * r, delay: Double.random(in: 0...0.25))
-            if let o = pool[safe: i] { d.ox = o.x; d.oy = o.y } else { d.ox = .random(in: 0...PW); d.oy = .random(in: 0...PH) }
+            var d = Dot(ux: cos(phi) * r, uy: y, uz: sin(phi) * r, delay: Double.random(in: 0...0.45))
+            // short of page dots (or none, on a rebuilt player): the rest start anywhere on the screen
+            if let o = pool[safe: i] { d.ox = o.x; d.oy = o.y } else { d.ox = .random(in: -40...(PW + 40)); d.oy = .random(in: -40...(PH + 40)) }
             d.ring = atan2(d.uy, d.ux)
             return d
         }
@@ -145,7 +157,8 @@ final class PlayDots {
             let col = ringBlend(at) > 0.5 ? Int(((dots[idx].ring + .pi / 2) / (2 * .pi) * Double(slotCount)).rounded()) % slotCount : rank * slotCount / dots.count
             let sx = slotX0 + Double(min(slotCount - 1, col)) * slotStep
             dots[idx].slotX = sx
-            dots[idx].slotY = scrubY - lift(sx, playhead: playhead)
+            // the resting bump (4), not the scrub bump (13): it landed high, then dropped as play began
+            dots[idx].slotY = scrubY - lift(sx, playhead: playhead, height: 4)
         }
         landAt = at
         // each dot lands from wherever it is then (on the sphere or on the ring)
@@ -205,7 +218,8 @@ final class PlayDots {
         let crestTarget = focusChapter.flatMap { chapterTimes[safe: $0] } ?? scrubPos ?? shownHead
         if crest < 0 || scrubPos != nil && focusChapter == nil { crest = crestTarget }
         else { crestV += (-140 * (crest - crestTarget) - 2 * 0.85 * sqrt(140) * crestV) * dt; crest += crestV * dt }
-        bump += (((scrubPos == nil && glideFrom == nil && focusChapter == nil) ? 4.0 : 13.0) - bump) * min(1, dt * 8)
+        // the fill to the resume spot is not a scrub: it stays at the low resting bump
+        bump += (((scrubPos == nil && (glideFrom == nil || glideLen > 1) && focusChapter == nil) ? 4.0 : 13.0) - bump) * min(1, dt * 8)
     }
 
     func seek(_ seconds: Double) { scrubPos = min(duration, max(0, (scrubPos ?? playhead) + seconds)); lastScrub = Date() }

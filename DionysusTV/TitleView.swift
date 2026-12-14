@@ -153,6 +153,13 @@ struct TitleView: View {
             await model.load()
             await checkRelease()
             #if DEBUG
+            // -focus sources|trailer|resume: put focus on a key at launch, for simulator screenshots
+            if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-focus"), i + 1 < ProcessInfo.processInfo.arguments.count {
+                try? await Task.sleep(for: .seconds(1.5))
+                focus = ["sources": .sources, "trailer": .trailer][ProcessInfo.processInfo.arguments[i + 1]] ?? .resume
+            }
+            #endif
+            #if DEBUG
             // -seasons <season> <episode>: land in the wheel at launch, for the simulator
             let a = ProcessInfo.processInfo.arguments
             if let i = a.firstIndex(of: "-seasons"), i + 2 < a.count, let sn = Int(a[i + 1]), let ep = Int(a[i + 2]) {
@@ -719,8 +726,8 @@ extension View {
         if #available(tvOS 26.0, *) {
             // spec v1.3 / v1.7 item 13 (Adam, 2026-12-13: "more glassy"): clear Liquid Glass on the black floor, the
             // primary tinted with the logo's deep colour at full strength, 17 pt corners (14 on the phone)
-            let styled = self.buttonStyle(ClearGlassKey(fill: primary ? Accent.key(for: tint) : nil))
-            if let id, let ns { styled.glassEffectID(id, in: ns) } else { styled }
+            // the morph id goes on the glass itself, inside the style: on the button it grew on focus and shifted the icon
+            self.buttonStyle(ClearGlassKey(fill: primary ? Accent.key(for: tint) : nil, id: id, ns: ns))
         } else {
             self.buttonStyle(V1KeyPress(solid: primary ? Accent.key(for: tint) : V1.ink))
                 .v1Glass(tint: primary ? Accent.key(for: tint).opacity(0.7) : nil, corner: corner, id: id, in: ns)
@@ -734,16 +741,20 @@ extension View {
 struct ClearGlassKey: ButtonStyle {
     var fill: Color?
     var corner: CGFloat = 17
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, fill: fill, corner: corner) }
+    var id: String? = nil
+    var ns: Namespace.ID? = nil
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, fill: fill, corner: corner, id: id, ns: ns) }
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
         let fill: Color?, corner: CGFloat
+        let id: String?, ns: Namespace.ID?
         @Environment(\.isFocused) private var focused
         var body: some View {
             let tint: Color = fill.map { focused ? $0.mix(with: .white, by: 0.07) : $0 } ?? Color.white.opacity(focused ? 0.16 : 0)
-            configuration.label
+            let glass = configuration.label
                 .foregroundStyle(.white)
                 .glassEffect(.clear.tint(tint).interactive(), in: .rect(cornerRadius: corner))
+            Group { if let id, let ns { glass.glassEffectID(id, in: ns) } else { glass } }
                 .scaleEffect(configuration.isPressed ? 0.97 : focused ? 1.06 : 1)
                 .animation(.spring(response: 0.3, dampingFraction: 0.75), value: focused)
                 .animation(.spring(response: 0.2, dampingFraction: 0.8), value: configuration.isPressed)
