@@ -96,27 +96,31 @@ final class PlaySession: ObservableObject {
             let saved = await resume
             let at = request.startAt ?? saved
             if let at, at > 0 { dots.engineTime = at; dots.playhead = at }
-            try await engine.load(url: url, startPosition: at)
-            // in only when it can really play: the loading ring fills to 100% with the buffer, so it never lands
-            // into a second wait (Adam, 2026-12-13). Up to 12 s; it goes on once the buffer stops growing.
-            // held still while it fills (the engine may start on its own once loaded)
             gating = true
-            if engine.state == .playing { engine.pause() }
+            try await engine.load(url: url, startPosition: at)
+            // in only when it really plays: behind the ring it runs muted and unseen until it has played smoothly for
+            // a moment, so it never lands into a second wait (Adam, 2026-12-13). A paused stream does not fill at all
+            // (measured: 0 s buffered after 3.5 s), so waiting while paused could not work. Up to 12 s.
+            let vol = engine.volume
+            engine.volume = 0
+            engine.play()
             dots.progress = 0.88
-            let t0 = Date(); var last = 0.0, still = Date()
+            let t0 = Date(), from = dots.engineTime
+            var smooth: Date?
             while Date().timeIntervalSince(t0) < 12 {
-                let ahead = dots.bufferAhead
-                dots.progress = 0.88 + 0.12 * min(1, ahead / 8)
-                if ahead >= 8, !engine.isBuffering { break }
-                if ahead > last + 0.2 { last = ahead; still = Date() }
-                else if Date().timeIntervalSince(still) > (ahead > 2 ? 2.0 : 3.5) { break }
+                let ran = dots.engineTime - from
+                dots.progress = 0.88 + 0.12 * min(1, max(0, ran) / 1.5)
+                if engine.state == .playing, !engine.isBuffering, ran > 0.3 { smooth = smooth ?? Date() } else { smooth = nil }
+                if let s = smooth, Date().timeIntervalSince(s) > 1.0, ran >= 1.5 { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            log("ready: \(String(format: "%.1f", dots.bufferAhead)) s buffered after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
+            log("ready: ran \(String(format: "%.1f", dots.engineTime - from)) s smoothly, \(String(format: "%.1f", dots.bufferAhead)) s ahead, after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
+            if request.startPaused { engine.pause() }
+            engine.volume = vol
             dots.progress = 1
             gating = false
             streamFacts()
-            if request.startPaused { began() } else { engine.play(); if engine.state == .playing { began() } }
+            began()
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -158,7 +162,6 @@ final class PlaySession: ObservableObject {
         engine.$state.sink { [weak self] s in
             guard let self else { return }
             if s == .playing, self.phase == .resolving, !self.gating { self.began() }
-            if s == .playing, self.gating { self.engine.pause() }
             if s == .playing, self.wantsPause { self.wantsPause = false; self.engine.pause() }
             self.dots.playing = s == .playing
             self.dots.paused = s == .paused
@@ -602,6 +605,7 @@ struct PlayerHost: View {
             SubtitleText(engine: session.engine, offset: Double(picks.subMs) / 1000, size: picks.subSize, colour: picks.subColour,
                          weight: picks.subWeight, edge: picks.subEdge, back: picks.subBack, position: picks.subPos, lift: controlsShown ? 160 : 0)
                 .frame(width: PW, height: PH).allowsHitTesting(false)
+                .opacity(picOn ? 1 : 0)
             TimelineView(.animation) { tl in
                 let now = tl.date
                 ZStack(alignment: .topLeading) {
